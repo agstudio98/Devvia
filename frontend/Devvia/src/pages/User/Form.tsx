@@ -1,47 +1,6 @@
 import React, { useState } from 'react';
-import axios from 'axios';
-import { useGoogleLogin } from '@react-oauth/google';
 import { Mail, Lock, User as UserIcon, LogIn, UserPlus, Loader2, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { userService } from '../../services/appServices';
-
-/**
- * COMPONENTE: GoogleLoginButton
- * 
- * Botón personalizado para el inicio de sesión con Google.
- * Encapsula la lógica de interacción con la API de Google y el backend de Devvia.
- */
-const GoogleLoginButton: React.FC<{ 
-  onSuccess: (data: any) => void, 
-  onError: (msg: string) => void 
-}> = ({ onSuccess, onError }) => {
-  const login = useGoogleLogin({
-    onSuccess: async (tokenResponse) => {
-      try {
-        // Obtenemos el perfil directamente de Google usando el access_token
-        const res = await axios.get('https://www.googleapis.com/oauth2/v3/userinfo', {
-          headers: { Authorization: `Bearer ${tokenResponse.access_token}` }
-        });
-        
-        // Delegamos al userService para el login en nuestro backend
-        const backendData = await userService.googleLogin(res.data);
-        onSuccess(backendData);
-      } catch (err) {
-        onError("Fallo en la autenticación con Google");
-      }
-    },
-    onError: () => onError("Error al abrir Google Login")
-  });
-
-  return (
-    <button 
-      type="button"
-      onClick={() => login()}
-      className="w-full bg-white border border-white/20 text-black rounded-xl py-3 font-bold flex items-center justify-center gap-3 hover:bg-white/90 transition-all shadow-xl shadow-white/5"
-    >
-       <img src="https://www.google.com/favicon.ico" className="w-5 h-5" alt="G" /> Google
-    </button>
-  );
-};
 
 interface UserFormProps {
   onLoginSuccess: (userData: any) => void;
@@ -227,12 +186,7 @@ export const UserForm: React.FC<UserFormProps> = ({ onLoginSuccess }) => {
         </button>
       </form>
 
-      <div className="mt-8 pt-8 border-t border-white/10 flex flex-col gap-4 text-center">
-        <p className="text-xs opacity-40 font-body mb-2 uppercase tracking-widest">O continúa con</p>
-        <GoogleLoginButton 
-          onSuccess={onLoginSuccess}
-          onError={(msg) => setMessage({ type: 'error', text: msg })}
-        />
+      <div className="mt-8 text-center">
         <button 
           type="button"
           onClick={toggleMode}
