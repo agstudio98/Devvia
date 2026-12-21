@@ -16,7 +16,8 @@ const { sendVerificationCode } = require('./emailService');
 
 // Secreto para JWT (debería estar en .env)
 const JWT_SECRET = process.env.JWT_SECRET || 'secret';
-const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
+const GOOGLE_CLIENT_ID = '179075373398-m4luve9oitf58ldl8ldu1ff84mk993b2.apps.googleusercontent.com';
+const googleClient = new OAuth2Client(GOOGLE_CLIENT_ID);
 
 /**
  * Formatea un objeto de usuario para enviar al cliente, eliminando datos sensibles.
@@ -198,8 +199,8 @@ const toggle2FA = async (userId) => {
  * @param {Object} profile - Perfil obtenido de Google OAuth.
  */
 const googleLogin = async (credential) => {
-  if (!process.env.GOOGLE_CLIENT_ID || typeof credential !== 'string') throw new Error('Google no está configurado');
-  const ticket = await googleClient.verifyIdToken({ idToken: credential, audience: process.env.GOOGLE_CLIENT_ID });
+  if (typeof credential !== 'string') throw new Error('Google no devolvió una credencial válida');
+  const ticket = await googleClient.verifyIdToken({ idToken: credential, audience: GOOGLE_CLIENT_ID });
   const profile = ticket.getPayload();
   if (!profile?.email || profile.email_verified !== true) throw new Error('Google no confirmó la dirección de correo');
   const email = profile.email.toLowerCase();

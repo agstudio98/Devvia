@@ -3,6 +3,8 @@ import { Mail, Lock, User as UserIcon, LogIn, UserPlus, Loader2, AlertCircle, Ch
 import { userService } from '../../services/appServices';
 import { GoogleLogin, GoogleOAuthProvider } from '@react-oauth/google';
 
+const GOOGLE_CLIENT_ID = '179075373398-m4luve9oitf58ldl8ldu1ff84mk993b2.apps.googleusercontent.com';
+
 interface UserFormProps {
   onLoginSuccess: (userData: any) => void;
 }
@@ -226,9 +228,9 @@ export const UserForm: React.FC<UserFormProps> = ({ onLoginSuccess }) => {
         </button>
       </form>
 
-      {import.meta.env.VITE_GOOGLE_CLIENT_ID && !requiresVerification && (
+      {!requiresVerification && (
         <div className="mt-5 flex justify-center">
-          <GoogleOAuthProvider clientId={import.meta.env.VITE_GOOGLE_CLIENT_ID}>
+          <GoogleOAuthProvider clientId={GOOGLE_CLIENT_ID}>
             <GoogleLogin onSuccess={(response) => handleGoogleSuccess(response.credential)} onError={() => setMessage({ type: 'error', text: 'No se pudo abrir Google.' })} />
           </GoogleOAuthProvider>
         </div>
