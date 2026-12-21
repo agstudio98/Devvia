@@ -1,5 +1,8 @@
 const User = require('../models/User');
 const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
+const { OAuth2Client } = require('google-auth-library');
+const { sendVerificationCode } = require('./emailService');
 
 /**
  * SERVICIO DE USUARIO
@@ -13,6 +16,7 @@ const jwt = require('jsonwebtoken');
 
 // Secreto para JWT (debería estar en .env)
 const JWT_SECRET = process.env.JWT_SECRET || 'secret';
+const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
 
 /**
  * Formatea un objeto de usuario para enviar al cliente, eliminando datos sensibles.
@@ -45,7 +49,10 @@ const generateToken = (userId) => {
  * @throws {Error} Si el usuario ya existe.
  */
 const registerUser = async ({ nombre, apellido, email, password }) => {
-  const lowercaseEmail = email.trim().toLowerCase();
+  const lowercaseEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+  if (!/^\S+@\S+\.\S+$/.test(lowercaseEmail) || !nombre?.trim() || typeof password !== 'string' || password.length < 10) {
+    throw new Error('Ingresa un correo válido, nombre y contraseña de al menos 10 caracteres');
+  }
   
   // Verificamos si el email ya está registrado
   const userExists = await User.findOne({ email: lowercaseEmail });
@@ -54,15 +61,41 @@ const registerUser = async ({ nombre, apellido, email, password }) => {
   }
 
   // Creamos el nuevo usuario
+  const code = crypto.randomInt(100000, 1000000).toString();
   const user = await User.create({ 
     nombre: nombre.trim(), 
     apellido: (apellido || '').trim(), 
     email: lowercaseEmail, 
-    password 
+    password,
+    emailVerified: false,
+    emailVerificationCodeHash: crypto.createHash('sha256').update(code).digest('hex'),
+    emailVerificationExpiresAt: new Date(Date.now() + 10 * 60 * 1000),
+    emailVerificationAttempts: 0,
   });
-  
-  const token = generateToken(user._id);
-  return { ...formatUserResponse(user), token };
+  try {
+    await sendVerificationCode(lowercaseEmail, code);
+  } catch (error) {
+    await User.deleteOne({ _id: user._id });
+    throw error;
+  }
+  return { message: 'Código enviado. Ingrésalo para confirmar tu cuenta.', requiresEmailVerification: true };
+};
+
+const verifyEmail = async (email, code) => {
+  const lowercaseEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+  if (!/^\S+@\S+\.\S+$/.test(lowercaseEmail) || !/^\d{6}$/.test(String(code || ''))) throw new Error('Correo o código inválido');
+  const user = await User.findOne({ email: lowercaseEmail }).select('+emailVerificationCodeHash +emailVerificationExpiresAt +emailVerificationAttempts');
+  if (!user || user.emailVerified || !user.emailVerificationCodeHash || user.emailVerificationExpiresAt < new Date() || user.emailVerificationAttempts >= 5) throw new Error('El código venció o no es válido. Regístrate nuevamente para recibir otro.');
+  if (crypto.createHash('sha256').update(String(code)).digest('hex') !== user.emailVerificationCodeHash) {
+    user.emailVerificationAttempts += 1;
+    await user.save();
+    throw new Error('Código incorrecto');
+  }
+  user.emailVerified = true;
+  user.emailVerificationCodeHash = undefined;
+  user.emailVerificationExpiresAt = undefined;
+  await user.save();
+  return { message: 'Correo confirmado. Ya puedes iniciar sesión.' };
 };
 
 /**
@@ -72,10 +105,11 @@ const registerUser = async ({ nombre, apellido, email, password }) => {
  * @throws {Error} Si las credenciales son inválidas.
  */
 const loginUser = async (email, password) => {
-  const user = await User.findOne({ email: email.toLowerCase() });
+  const user = await User.findOne({ email: String(email || '').trim().toLowerCase() });
   
   // Verificamos existencia y comparamos contraseña (usando el método del modelo)
   if (user && (await user.comparePassword(password))) {
+    if (!user.emailVerified) throw new Error('Confirma tu correo antes de iniciar sesión');
     const token = generateToken(user._id);
     return { ...formatUserResponse(user), token };
   } else {
@@ -163,7 +197,11 @@ const toggle2FA = async (userId) => {
  * Maneja el inicio de sesión o registro automático a través de Google.
  * @param {Object} profile - Perfil obtenido de Google OAuth.
  */
-const googleLogin = async (profile) => {
+const googleLogin = async (credential) => {
+  if (!process.env.GOOGLE_CLIENT_ID || typeof credential !== 'string') throw new Error('Google no está configurado');
+  const ticket = await googleClient.verifyIdToken({ idToken: credential, audience: process.env.GOOGLE_CLIENT_ID });
+  const profile = ticket.getPayload();
+  if (!profile?.email || profile.email_verified !== true) throw new Error('Google no confirmó la dirección de correo');
   const email = profile.email.toLowerCase();
   let user = await User.findOne({ email });
   
@@ -173,9 +211,13 @@ const googleLogin = async (profile) => {
       nombre: profile.given_name || 'Usuario', 
       apellido: profile.family_name || '',
       email: email, 
-      password: Math.random().toString(36), // Contraseña aleatoria para cuentas sociales
-      avatar: profile.picture 
+      password: crypto.randomBytes(32).toString('hex'),
+      avatar: profile.picture,
+      emailVerified: true,
     });
+  } else if (!user.emailVerified) {
+    user.emailVerified = true;
+    await user.save();
   }
 
   const token = generateToken(user._id);
@@ -184,6 +226,7 @@ const googleLogin = async (profile) => {
 
 module.exports = {
   registerUser,
+  verifyEmail,
   loginUser,
   getUserProfile,
   updateUserProfile,

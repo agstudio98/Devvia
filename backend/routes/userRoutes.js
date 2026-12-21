@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { 
   registerUser, 
+  verifyEmail,
   loginUser, 
   ping, 
   updateUserProfile, 
@@ -27,6 +28,7 @@ const { protect } = require('../middleware/auth');
  * @access  Público
  */
 router.post('/register', registerUser);
+router.post('/verify-email', verifyEmail);
 
 /**
  * @route   POST /api/v1/users/login

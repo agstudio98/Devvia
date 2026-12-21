@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Mail, Lock, User as UserIcon, LogIn, UserPlus, Loader2, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { userService } from '../../services/appServices';
+import { GoogleLogin, GoogleOAuthProvider } from '@react-oauth/google';
 
 interface UserFormProps {
   onLoginSuccess: (userData: any) => void;
@@ -21,6 +22,8 @@ export const UserForm: React.FC<UserFormProps> = ({ onLoginSuccess }) => {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<{ type: 'error' | 'success' | null; text: string }>({ type: null, text: '' });
+  const [requiresVerification, setRequiresVerification] = useState(false);
+  const [verificationCode, setVerificationCode] = useState('');
 
   /**
    * Procesa el envío del formulario.
@@ -38,7 +41,7 @@ export const UserForm: React.FC<UserFormProps> = ({ onLoginSuccess }) => {
       setMessage({ type: 'error', text: 'El email es obligatorio' });
       return;
     }
-    if (!trimmedPassword) {
+    if (!requiresVerification && !trimmedPassword) {
       setMessage({ type: 'error', text: 'La contraseña es obligatoria' });
       return;
     }
@@ -51,6 +54,14 @@ export const UserForm: React.FC<UserFormProps> = ({ onLoginSuccess }) => {
     setMessage({ type: null, text: '' });
 
     try {
+      if (requiresVerification) {
+        await userService.verifyEmail(trimmedEmail, verificationCode);
+        setRequiresVerification(false);
+        setVerificationCode('');
+        setIsLogin(true);
+        setMessage({ type: 'success', text: 'Correo confirmado. Ya puedes iniciar sesión.' });
+        return;
+      }
       let data;
       if (isLogin) {
         data = await userService.login({ email: trimmedEmail, password: trimmedPassword });
@@ -74,8 +85,10 @@ export const UserForm: React.FC<UserFormProps> = ({ onLoginSuccess }) => {
         setTimeout(() => {
           onLoginSuccess(data);
         }, 1000);
+      } else if (data.requiresEmailVerification) {
+        setRequiresVerification(true);
+        setMessage({ type: 'success', text: 'Te enviamos un código de seis dígitos. Ingrésalo para confirmar tu correo.' });
       } else {
-        // Caso de registro exitoso sin login automático (si el backend cambiara)
         setMessage({ 
           type: 'success', 
           text: 'Cuenta creada con éxito. Ya puedes ingresar.' 
@@ -97,12 +110,30 @@ export const UserForm: React.FC<UserFormProps> = ({ onLoginSuccess }) => {
    * Cambia entre el modo de Login y Registro.
    */
   const toggleMode = () => {
+    setRequiresVerification(false);
+    setVerificationCode('');
     setIsLogin(!isLogin);
     setMessage({ type: null, text: '' });
     setNombre('');
     setApellido('');
     setEmail('');
     setPassword('');
+  };
+
+  const handleGoogleSuccess = async (credential?: string) => {
+    if (!credential) {
+      setMessage({ type: 'error', text: 'Google no devolvió una credencial válida.' });
+      return;
+    }
+    setLoading(true);
+    try {
+      const data = await userService.googleLogin(credential);
+      onLoginSuccess(data);
+    } catch (err: any) {
+      setMessage({ type: 'error', text: err.response?.data?.message || 'No se pudo iniciar sesión con Google.' });
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -121,7 +152,7 @@ export const UserForm: React.FC<UserFormProps> = ({ onLoginSuccess }) => {
       )}
 
       <form onSubmit={handleSubmit} className="space-y-6">
-        {!isLogin && (
+        {!isLogin && !requiresVerification && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="relative">
               <label className="block text-sm font-body opacity-60 mb-2">Nombre</label>
@@ -129,6 +160,7 @@ export const UserForm: React.FC<UserFormProps> = ({ onLoginSuccess }) => {
                 <UserIcon className="absolute left-4 top-1/2 -translate-y-1/2 opacity-40" size={20} />
                 <input 
                   type="text" 
+                  required
                   value={nombre}
                   onChange={(e) => setNombre(e.target.value)}
                   className="w-full bg-white/5 border border-white/10 rounded-xl pl-12 pr-4 py-3 outline-none focus:border-blue-400 transition-all" 
@@ -142,6 +174,7 @@ export const UserForm: React.FC<UserFormProps> = ({ onLoginSuccess }) => {
                 <UserIcon className="absolute left-4 top-1/2 -translate-y-1/2 opacity-40" size={20} />
                 <input 
                   type="text" 
+                  required
                   value={apellido}
                   onChange={(e) => setApellido(e.target.value)}
                   className="w-full bg-white/5 border border-white/10 rounded-xl pl-12 pr-4 py-3 outline-none focus:border-blue-400 transition-all" 
@@ -151,40 +184,55 @@ export const UserForm: React.FC<UserFormProps> = ({ onLoginSuccess }) => {
             </div>
           </div>
         )}
-        <div className="relative">
+        {!requiresVerification && <div className="relative">
           <label className="block text-sm font-body opacity-60 mb-2">Email</label>
           <div className="relative">
             <Mail className="absolute left-4 top-1/2 -translate-y-1/2 opacity-40" size={20} />
             <input 
               type="email" 
+              required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               className="w-full bg-white/5 border border-white/10 rounded-xl pl-12 pr-4 py-3 outline-none focus:border-blue-400 transition-all" 
               placeholder="dev@devvia.com" 
             />
           </div>
-        </div>
-        <div className="relative">
+        </div>}
+        {!requiresVerification && <div className="relative">
           <label className="block text-sm font-body opacity-60 mb-2">Contraseña</label>
           <div className="relative">
             <Lock className="absolute left-4 top-1/2 -translate-y-1/2 opacity-40" size={20} />
             <input 
               type="password" 
+              required
+              minLength={!isLogin && !requiresVerification ? 10 : undefined}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               className="w-full bg-white/5 border border-white/10 rounded-xl pl-12 pr-4 py-3 outline-none focus:border-blue-400 transition-all" 
               placeholder="••••••••" 
             />
           </div>
-        </div>
+        </div>}
+        {requiresVerification && <div className="relative">
+          <label className="block text-sm font-body opacity-60 mb-2">Código de verificación</label>
+          <input type="text" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="one-time-code" required value={verificationCode} onChange={(e) => setVerificationCode(e.target.value.replace(/\D/g, ''))} className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-center tracking-[.5em]" placeholder="123456" />
+        </div>}
         <button 
           type="submit" 
           disabled={loading}
           className={`w-full bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl py-3 font-bold transition-all mt-4 flex items-center justify-center gap-2 shadow-lg shadow-blue-500/30`}
         >
-          {loading ? <Loader2 className="animate-spin" size={20} /> : (isLogin ? <><LogIn size={20} /> Ingresar</> : <><UserPlus size={20} /> Registrarse</>)}
+          {loading ? <Loader2 className="animate-spin" size={20} /> : requiresVerification ? 'Confirmar correo' : (isLogin ? <><LogIn size={20} /> Ingresar</> : <><UserPlus size={20} /> Registrarse</>)}
         </button>
       </form>
+
+      {import.meta.env.VITE_GOOGLE_CLIENT_ID && !requiresVerification && (
+        <div className="mt-5 flex justify-center">
+          <GoogleOAuthProvider clientId={import.meta.env.VITE_GOOGLE_CLIENT_ID}>
+            <GoogleLogin onSuccess={(response) => handleGoogleSuccess(response.credential)} onError={() => setMessage({ type: 'error', text: 'No se pudo abrir Google.' })} />
+          </GoogleOAuthProvider>
+        </div>
+      )}
 
       <div className="mt-8 text-center">
         <button 

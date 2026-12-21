@@ -17,12 +17,14 @@ export const userService = {
     apiClient.post('/users/login', credentials),
   register: (userData: any) => 
     apiClient.post('/users/register', userData),
+  verifyEmail: (email: string, code: string) =>
+    apiClient.post('/users/verify-email', { email, code }),
   getProfile: () => 
     apiClient.get('/users/profile'),
   updateProfile: (data: any) => 
     apiClient.put('/users/profile', data),
-  googleLogin: (profile: any) => 
-    apiClient.post('/users/google-login', { profile })
+  googleLogin: (credential: string) =>
+    apiClient.post('/users/google-login', { credential })
 };
 
 export const forumService = {
