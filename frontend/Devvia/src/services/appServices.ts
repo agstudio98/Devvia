@@ -86,5 +86,9 @@ export const jobService = {
   getAll: () => 
     apiClient.get('/jobs'),
   getById: (id: string) => 
-    apiClient.get(`/jobs/${id}`)
+    apiClient.get(`/jobs/${id}`),
+  create: (data: any) => apiClient.post('/jobs', data),
+  getPendingForReview: () => apiClient.get('/jobs/moderation/pending'),
+  review: (id: string, decision: 'approve' | 'reject', note = '') =>
+    apiClient.patch(`/jobs/moderation/${id}`, { decision, note })
 };
