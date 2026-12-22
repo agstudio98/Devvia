@@ -108,9 +108,10 @@ const getWebLanguageCompletions = async (code: string, cursor: number, extension
   const before = code.slice(0, cursor);
   const tagContext = extension === 'html' && before.lastIndexOf('<') > before.lastIndexOf('>');
   const tagNameContext = tagContext && /<\/?[\w-]*$/.test(before);
-  const prefix = tagNameContext ? (before.match(/<\/?([\w-]*)$/)?.[1] || '') : (before.match(/[\w$-]+$/)?.[0] || '');
+  const closingContext = extension === 'html' && /<\/([\w-]*)$/.test(before);
+  const prefix = closingContext ? (before.match(/<\/([\w-]*)$/)?.[1] || '') : tagNameContext ? (before.match(/<([\w-]*)$/)?.[1] || '') : (before.match(/[\w$-]+$/)?.[0] || '');
   const sourceTags = [...`${semanticSource}\n${code}`.matchAll(/<([a-z][\w]*-[a-z][\w-]*)\b/gi)].map(match => match[1]);
-  if (tagNameContext) {
+  if (tagNameContext && !closingContext) {
     const knownTags = new Set(items.map(item => item.label.toLowerCase()));
     for (const tag of [...LEGACY_HTML_TAGS, ...SVG_TAGS, ...MATHML_TAGS, ...sourceTags]) {
       if (!knownTags.has(tag.toLowerCase()) && tag.toLowerCase().startsWith(prefix.toLowerCase())) {
@@ -120,7 +121,7 @@ const getWebLanguageCompletions = async (code: string, cursor: number, extension
       }
     }
   }
-  return items.filter(item => (item.filterText || item.label).toLowerCase().startsWith(prefix.toLowerCase())).map(item => {
+  return items.filter(item => (closingContext ? (item.filterText || item.label).replace(/^\//, '') : (item.filterText || item.label)).toLowerCase().startsWith(prefix.toLowerCase())).map(item => {
     let replaceStart = cursor - (code.slice(0, cursor).match(/[\w-]+$/)?.[0].length || 0);
     let replaceEnd = cursor;
     const edit = item.textEdit;
@@ -139,7 +140,7 @@ const getWebLanguageCompletions = async (code: string, cursor: number, extension
       text += token[2] || token[4]?.split(',')[0] || '';
       index += token[0].length;
     }
-    return { label: item.label, insertText: text, detail: item.detail || (extension === 'html' ? 'HTML / SVG' : 'CSS'), cursorOffset, replaceStart, replaceEnd };
+    return { label: closingContext && item.label.startsWith('/') ? `<${item.label}>` : item.label, insertText: text, detail: item.detail || (extension === 'html' ? 'HTML / SVG' : 'CSS'), cursorOffset, replaceStart, replaceEnd };
   });
 };
 
@@ -457,9 +458,10 @@ export const Catalog: React.FC = () => {
       setQuickSelection(0);
     };
     if (editorExtension === 'html' || editorExtension === 'css') {
-      void getWebLanguageCompletions(content, cursor, editorExtension)
+      void getWebLanguageCompletions(content, cursor, editorExtension, semanticSource)
         .then(items => {
-          const fallbackResult = getQuickCompletions(content, cursor, editorExtension, semanticSource);
+          const closingContext = editorExtension === 'html' && /<\/([\w-]*)$/.test(content.slice(0, cursor));
+          const fallbackResult = closingContext ? { items: [] as QuickCompletion[], start: cursor } : getQuickCompletions(content, cursor, editorExtension, semanticSource);
           const fallback = fallbackResult.items;
           const labels = new Set(items.map(item => item.label.toLowerCase()));
           applyResult([...items, ...fallback.filter(item => !labels.has(item.label.toLowerCase()))], items[0]?.replaceStart ?? fallbackResult.start, false);
@@ -687,7 +689,8 @@ export const Catalog: React.FC = () => {
       if (tag && !['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'].includes(tag[1].toLowerCase())) {
         e.preventDefault();
         const start = textarea.selectionStart;
-        const insertion = `></${tag[1]}>`;
+        const existingClose = new RegExp(`^\\s*</${tag[1]}\\s*>`, 'i').test(currentManualFile.contenido.slice(textarea.selectionEnd));
+        const insertion = existingClose ? '>' : `></${tag[1]}>`;
         const nextContent = `${currentManualFile.contenido.slice(0, start)}${insertion}${currentManualFile.contenido.slice(textarea.selectionEnd)}`;
         setCurrentManualFile({ ...currentManualFile, contenido: nextContent });
         setQuickCompletions([]);
