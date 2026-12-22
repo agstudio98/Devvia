@@ -1,11 +1,10 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router-dom';
 import { 
-  Folder, FileCode, Download, Star, GitFork, ChevronRight, 
-  Code2, ArrowLeft, Terminal, Plus, X, Save, Trash2, 
-  FileText, Globe, Lock, Hash, Activity, UploadCloud,
-  FileCheck, AlertCircle, Pencil
+  Folder, FolderOpen, FileCode, Download, Star, ChevronRight,
+  Code2, ArrowLeft, Terminal, Plus, X, Save, Trash2,
+  Activity, UploadCloud, Pencil
 } from 'lucide-react';
 import { projectService } from '../services/appServices';
 import { useAuth } from '../context/AuthContext';
@@ -77,6 +76,52 @@ interface ProjectFile {
   ruta: string;
 }
 
+interface WorkspaceFile {
+  name: string;
+  source: 'manual' | 'upload';
+  index: number;
+}
+
+interface FileTreeEntry {
+  name: string;
+  path: string;
+  type: 'folder' | 'file';
+  children?: FileTreeEntry[];
+  source?: WorkspaceFile['source'];
+  index?: number;
+}
+
+const buildFileTree = (files: WorkspaceFile[]): FileTreeEntry[] => {
+  const root: FileTreeEntry[] = [];
+  files.forEach(file => {
+    const parts = file.name.replace(/\\/g, '/').split('/').filter(Boolean);
+    let current = root;
+    let parentPath = '';
+    parts.forEach((part, partIndex) => {
+      const path = parentPath ? `${parentPath}/${part}` : part;
+      const isFile = partIndex === parts.length - 1;
+      if (isFile) {
+        current.push({ name: part, path, type: 'file', source: file.source, index: file.index });
+      } else {
+        let directory = current.find(entry => entry.type === 'folder' && entry.name === part);
+        if (!directory) {
+          directory = { name: part, path, type: 'folder', children: [] };
+          current.push(directory);
+        }
+        current = directory.children!;
+      }
+      parentPath = path;
+    });
+  });
+
+  const sortEntries = (entries: FileTreeEntry[]) => {
+    entries.sort((a, b) => a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'folder' ? -1 : 1);
+    entries.forEach(entry => entry.children && sortEntries(entry.children));
+  };
+  sortEntries(root);
+  return root;
+};
+
 interface Project {
   _id: string;
   nombre: string;
@@ -106,6 +151,8 @@ export const Catalog: React.FC = () => {
   const [loading, setLoading] = useState(true);
 
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [repoStage, setRepoStage] = useState<'files' | 'details'>('files');
+  const [collapsedDirectories, setCollapsedDirectories] = useState<Set<string>>(new Set());
   const [editingProject, setEditingProject] = useState<Project | null>(null);
   const [newProject, setNewProject] = useState({
     nombre: '',
@@ -128,6 +175,17 @@ export const Catalog: React.FC = () => {
   const editorHighlightRef = useRef<HTMLElement>(null);
   const editorExtension = currentManualFile.nombre.split('.').pop()?.toLowerCase() || 'tsx';
   const highlightedTokens = syntaxTokens(currentManualFile.contenido, editorExtension);
+  const workspaceFiles: WorkspaceFile[] = [
+    ...manualFiles.map((file, index) => ({ name: [file.ruta, file.nombre].filter(Boolean).join('/'), source: 'manual' as const, index })),
+    ...uploadedFiles.map((file, index) => ({ name: file.webkitRelativePath || file.name, source: 'upload' as const, index }))
+  ];
+  const activeSavedFile = activeManualIndex === null ? undefined : manualFiles[activeManualIndex];
+  const activeSavedPath = activeSavedFile ? [activeSavedFile.ruta, activeSavedFile.nombre].filter(Boolean).join('/') : '';
+  const hasUnsavedEditorChanges = Boolean(currentManualFile.nombre.trim()) && (
+    !activeSavedFile ||
+    activeSavedPath !== currentManualFile.nombre.replace(/\\/g, '/') ||
+    activeSavedFile.contenido !== currentManualFile.contenido
+  );
 
   useEffect(() => {
     const initCatalog = async () => {
@@ -199,12 +257,23 @@ export const Catalog: React.FC = () => {
     if (!currentManualFile.nombre.trim()) return showAlert(t('CATALOG.MODAL.NEED_NAME'));
     if (!isValidExtension(currentManualFile.nombre)) return showAlert(t('CATALOG.MODAL.INVALID_EXT'));
 
+    const pathParts = currentManualFile.nombre.replace(/\\/g, '/').split('/').filter(Boolean);
+    if (pathParts.some(part => part === '.' || part === '..')) return showAlert('La ruta del archivo no es válida.');
+    const fileName = pathParts.pop()!;
+    const fullPath = [...pathParts, fileName].join('/');
+    if (workspaceFiles.some(file => file.name === fullPath && !(file.source === 'manual' && file.index === activeManualIndex))) {
+      return showAlert('Ya existe un archivo con esa ruta.');
+    }
+    const fileToSave = { ...currentManualFile, nombre: fileName, ruta: pathParts.join('/') };
+    const editorFile = { ...fileToSave, nombre: currentManualFile.nombre.replace(/\\/g, '/'), ruta: '' };
+
     if (activeManualIndex !== null) {
-      setManualFiles(prev => prev.map((file, index) => index === activeManualIndex ? { ...currentManualFile } : file));
+      setManualFiles(prev => prev.map((file, index) => index === activeManualIndex ? fileToSave : file));
     } else {
-      setManualFiles(prev => [...prev, { ...currentManualFile }]);
+      setManualFiles(prev => [...prev, fileToSave]);
       setActiveManualIndex(manualFiles.length);
     }
+    setCurrentManualFile(editorFile);
   };
 
   const removeManualFile = (index: number) => {
@@ -218,9 +287,59 @@ export const Catalog: React.FC = () => {
   };
 
   const openManualFile = (file: ProjectFile, index: number) => {
-    setCurrentManualFile({ ...file });
+    setCurrentManualFile({ ...file, nombre: [file.ruta, file.nombre].filter(Boolean).join('/'), ruta: '' });
     setActiveManualIndex(index);
   };
+
+  const openUploadedFile = async (index: number) => {
+    const file = uploadedFiles[index];
+    if (!file) return;
+    const path = (file.webkitRelativePath || file.name).replace(/\\/g, '/');
+    const parts = path.split('/').filter(Boolean);
+    const name = parts.pop() || file.name;
+    const content = await file.text();
+    setManualFiles(prev => [...prev, { nombre: name, contenido: content, ruta: parts.join('/') }]);
+    setUploadedFiles(prev => prev.filter((_, fileIndex) => fileIndex !== index));
+    setCurrentManualFile({ nombre: path, contenido: content, ruta: '' });
+    setActiveManualIndex(manualFiles.length);
+  };
+
+  const toggleDirectory = (path: string) => {
+    setCollapsedDirectories(previous => {
+      const next = new Set(previous);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+  };
+
+  const directoryTree = buildFileTree(workspaceFiles);
+
+  const renderTree = (entries: FileTreeEntry[], depth = 0): React.ReactNode => entries.map(entry => (
+    <React.Fragment key={entry.path}>
+      <div className="group/tree-row flex items-center" style={{ paddingLeft: `${12 + depth * 14}px` }}>
+        <button
+          type="button"
+          onClick={() => {
+            if (entry.type === 'folder') toggleDirectory(entry.path);
+            else if (entry.source === 'manual' && entry.index !== undefined) openManualFile(manualFiles[entry.index], entry.index);
+            else if (entry.source === 'upload' && entry.index !== undefined) void openUploadedFile(entry.index);
+          }}
+          className={`flex min-w-0 flex-1 items-center gap-2 rounded-lg py-2 pr-2 text-left text-xs transition ${entry.type === 'file' && currentManualFile.nombre === entry.path ? 'bg-blue-500/15 text-blue-300' : 'text-slate-400 hover:bg-white/5 hover:text-slate-100'}`}
+        >
+          {entry.type === 'folder' ? (
+            <><ChevronRight size={13} className={`shrink-0 transition-transform ${collapsedDirectories.has(entry.path) ? '' : 'rotate-90'}`} /><FolderOpen size={15} className="shrink-0 text-amber-300" /><span className="truncate">{entry.name}</span></>
+          ) : (
+            <><span className="w-[13px] shrink-0" /><FileCode size={15} className="shrink-0 text-blue-300" /><span className="truncate">{entry.name}</span></>
+          )}
+        </button>
+        {entry.type === 'file' && entry.index !== undefined && (
+          <button type="button" aria-label={`Eliminar ${entry.name}`} onClick={() => entry.source === 'manual' ? removeManualFile(entry.index!) : removeUploadedFile(entry.index!)} className="rounded p-1.5 text-slate-600 opacity-0 transition hover:bg-rose-500/10 hover:text-rose-400 group-hover/tree-row:opacity-100"><Trash2 size={13} /></button>
+        )}
+      </div>
+      {entry.type === 'folder' && !collapsedDirectories.has(entry.path) && entry.children && renderTree(entry.children, depth + 1)}
+    </React.Fragment>
+  ));
 
   const startManualFile = () => {
     setCurrentManualFile({ nombre: '', contenido: '', ruta: '' });
@@ -304,6 +423,7 @@ export const Catalog: React.FC = () => {
       lenguaje: p.lenguaje,
       publico: true // Opcional: podrías guardarlo en el modelo
     });
+    setRepoStage('details');
     setShowCreateModal(true);
   };
 
@@ -454,7 +574,7 @@ export const Catalog: React.FC = () => {
           
           {isLoggedIn && (
             <button 
-              onClick={() => setShowCreateModal(true)}
+              onClick={() => { resetState(); setRepoStage('files'); setCollapsedDirectories(new Set()); setShowCreateModal(true); }}
               className="px-10 py-5 bg-emerald-500 hover:bg-emerald-600 text-white rounded-[2rem] font-black flex items-center gap-3 shadow-2xl shadow-emerald-500/30 transition-all hover:scale-105 active:scale-95 animate-in slide-in-from-right-10"
             >
               <Plus size={28} strokeWidth={3} /> {t('CATALOG.PROJECT.NEW')}
@@ -535,248 +655,116 @@ export const Catalog: React.FC = () => {
         </div>
 
         {showCreateModal && (
-          <div className="fixed inset-0 z-[100] flex items-center justify-center p-6 bg-slate-900/80 dark:bg-black/90 backdrop-blur-3xl animate-in fade-in duration-500 text-left">
-            <div className="bg-white dark:bg-[#0c0d16] border border-slate-200 dark:border-white/10 w-full max-w-6xl rounded-[4rem] overflow-hidden shadow-[0_0_100px_rgba(59,130,246,0.15)] animate-in zoom-in-95 duration-500 flex flex-col max-h-[95vh]">
-              
-              <div className="p-10 border-b border-slate-100 dark:border-white/5 flex justify-between items-center bg-slate-50/50 dark:bg-white/[0.02] backdrop-blur-xl">
-                <div className="flex items-center gap-6">
-                  <div className="p-5 bg-emerald-500/10 rounded-[2rem] text-emerald-500 border border-emerald-500/20">
-                    <UploadCloud size={32} />
-                  </div>
-                  <div>
-                    <h2 className="text-3xl font-headings font-black dark:text-white uppercase tracking-tighter italic">{t('CATALOG.MODAL.TITLE')}</h2>
-                    <p className="text-sm text-slate-400 font-bold uppercase tracking-widest">{t('CATALOG.MODAL.SUBTITLE')}</p>
+          <section className="fixed inset-0 z-[100] overflow-y-auto bg-slate-100 text-left dark:bg-[#080b12]">
+            <div className="mx-auto flex min-h-screen max-w-[1800px] flex-col px-4 py-5 sm:px-8 lg:px-10">
+              <header className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-5 dark:border-white/10">
+                <div className="flex min-w-0 items-center gap-4">
+                  <div className="rounded-2xl bg-blue-500/10 p-3 text-blue-500"><Code2 size={24} /></div>
+                  <div className="min-w-0">
+                    <h2 className="truncate text-xl font-black uppercase tracking-tight text-slate-900 dark:text-white sm:text-2xl">{editingProject ? 'Editar repositorio' : 'Nuevo repositorio'}</h2>
+                    <p className="text-xs text-slate-500">{repoStage === 'files' ? 'Organiza los archivos y prepara el código' : 'Completa la información antes de publicar'}</p>
                   </div>
                 </div>
-                <button onClick={() => { setShowCreateModal(false); resetState(); }} className="p-4 hover:bg-red-500/10 hover:text-red-500 rounded-full transition-all text-slate-400"><X size={28} /></button>
-              </div>
-
-              <div className="flex-1 overflow-y-auto p-12 grid grid-cols-1 lg:grid-cols-12 gap-12">
-                <div className="lg:col-span-5 space-y-8">
-                  <div className="space-y-4">
-                    <label className="text-[10px] font-black uppercase text-slate-400 tracking-[0.2em] flex items-center gap-2"><Terminal size={14} /> {t('CATALOG.MODAL.NAME')}</label>
-                    <input 
-                      type="text" 
-                      placeholder="my-awesome-project"
-                      className="w-full bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-[1.5rem] px-8 py-5 outline-none focus:border-blue-500 transition-all dark:text-white font-black uppercase tracking-widest text-sm"
-                      value={newProject.nombre}
-                      onChange={e => setNewProject({...newProject, nombre: e.target.value})}
-                    />
+                <div className="flex items-center gap-3">
+                  <div className="hidden items-center gap-2 sm:flex">
+                    <span className={`rounded-full px-3 py-1.5 text-xs font-bold ${repoStage === 'files' ? 'bg-blue-600 text-white' : 'bg-slate-200 text-slate-500 dark:bg-white/10'}`}>1 · Archivos</span>
+                    <span className="text-slate-400">›</span>
+                    <span className={`rounded-full px-3 py-1.5 text-xs font-bold ${repoStage === 'details' ? 'bg-blue-600 text-white' : 'bg-slate-200 text-slate-500 dark:bg-white/10'}`}>2 · Detalles</span>
                   </div>
-
-                  <div className="space-y-4">
-                    <label className="text-[10px] font-black uppercase text-slate-400 tracking-[0.2em] flex items-center gap-2"><FileText size={14} /> {t('CATALOG.MODAL.DESC')}</label>
-                    <textarea 
-                      placeholder="..."
-                      rows={3}
-                      className="w-full bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-[2rem] px-8 py-6 outline-none focus:border-blue-500 transition-all dark:text-white font-medium text-lg"
-                      value={newProject.descripcion}
-                      onChange={e => setNewProject({...newProject, descripcion: e.target.value})}
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-6">
-                    <div className="space-y-4">
-                      <label className="text-[10px] font-black uppercase text-slate-400 tracking-[0.2em] flex items-center gap-2"><Code2 size={14} /> {t('CATALOG.MODAL.LANG')}</label>
-                      <select 
-                        className="w-full bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-[1.5rem] px-6 py-5 outline-none focus:border-blue-500 transition-all dark:text-white font-black appearance-none cursor-pointer uppercase text-xs"
-                        value={newProject.lenguaje}
-                        onChange={e => setNewProject({...newProject, lenguaje: e.target.value})}
-                      >
-                        <option value="TypeScript">TypeScript</option>
-                        <option value="JavaScript">JavaScript</option>
-                        <option value="Python">Python</option>
-                        <option value="Go">Go</option>
-                        <option value="HTML">HTML/CSS</option>
-                        <option value="Rust">Rust</option>
-                      </select>
-                    </div>
-                    <div className="space-y-4">
-                        <label className="text-[10px] font-black uppercase text-slate-400 tracking-[0.2em] flex items-center gap-2"><Globe size={14} /> {t('CATALOG.MODAL.VISIBILITY')}</label>
-                        <div className="flex gap-2 p-1.5 bg-slate-50 dark:bg-white/5 rounded-[1.5rem] border border-slate-200 dark:border-white/10">
-                            <button 
-                              onClick={() => setNewProject({...newProject, publico: true})}
-                              className={`flex-1 py-3 rounded-xl font-black text-[10px] transition-all ${newProject.publico ? 'bg-blue-600 text-white shadow-lg' : 'text-slate-400 hover:text-slate-200'}`}
-                            >
-                              {t('CATALOG.MODAL.PUBLIC').toUpperCase()}
-                            </button>
-                            <button 
-                              onClick={() => setNewProject({...newProject, publico: false})}
-                              className={`flex-1 py-3 rounded-xl font-black text-[10px] transition-all ${!newProject.publico ? 'bg-slate-700 text-white shadow-lg' : 'text-slate-400 hover:text-slate-200'}`}
-                            >
-                              {t('CATALOG.MODAL.PRIVATE').toUpperCase()}
-                            </button>
-                        </div>
-                    </div>
-                  </div>
-
-                  <div className="space-y-4">
-                    <label className="text-[10px] font-black uppercase text-slate-400 tracking-[0.2em] flex items-center gap-2"><Hash size={14} /> {t('CATALOG.MODAL.TAGS')}</label>
-                    <input 
-                      type="text" 
-                      placeholder="React, TypeScript, Framer Motion..."
-                      className="w-full bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-[1.5rem] px-8 py-5 outline-none focus:border-blue-500 transition-all dark:text-white font-bold"
-                      value={newProject.tagsString}
-                      onChange={e => setNewProject({...newProject, tagsString: e.target.value})}
-                    />
-                  </div>
+                  <button type="button" onClick={() => { setShowCreateModal(false); resetState(); }} className="rounded-xl p-2 text-slate-500 transition hover:bg-rose-500/10 hover:text-rose-500" aria-label="Cerrar"><X size={22} /></button>
                 </div>
+              </header>
 
-                <div className="lg:col-span-7 flex flex-col h-full space-y-8">
-                   <div 
-                      onDragEnter={handleDrag}
-                      onDragLeave={handleDrag}
-                      onDragOver={handleDrag}
-                      onDrop={handleDrop}
-                      className={`relative group p-10 rounded-[3rem] border-2 border-dashed transition-all flex flex-col items-center justify-center text-center cursor-pointer ${
-                        dragActive 
-                        ? 'border-blue-500 bg-blue-500/10' 
-                        : 'border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.01] hover:border-blue-500/30'
-                      }`}
-                      onClick={() => fileInputRef.current?.click()}
-                   >
-                      <input 
-                        ref={fileInputRef}
-                        type="file" 
-                        multiple 
-                        accept={ALLOWED_EXTENSIONS.map(ext => `.${ext}`).join(',')}
-                        className="hidden" 
-                        onChange={(e) => e.target.files && addFilesToList(Array.from(e.target.files))}
-                      />
-                      <div className={`p-6 rounded-[2rem] mb-6 transition-all ${dragActive ? 'bg-blue-500 text-white scale-110' : 'bg-slate-200 dark:bg-white/5 text-slate-400 group-hover:text-blue-500 group-hover:bg-blue-500/10'}`}>
-                         <UploadCloud size={48} />
+              {repoStage === 'files' ? (
+                <main className="flex flex-1 flex-col gap-5">
+                  <div className="grid flex-1 grid-cols-1 gap-5 lg:min-h-[calc(100vh-190px)] lg:grid-cols-[minmax(220px,280px)_minmax(0,1fr)]">
+                    <aside className="flex min-h-[280px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-white/10 dark:bg-[#101521] lg:min-h-0">
+                      <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-white/10">
+                        <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-slate-500 dark:text-slate-300"><Folder size={15} className="text-amber-400" /> Explorer</div>
+                        <span className="text-[10px] text-slate-500">{workspaceFiles.length} archivos</span>
                       </div>
-                      <h4 className="text-xl font-black dark:text-white uppercase tracking-tighter italic mb-2">{t('CATALOG.MODAL.DROP_TITLE')}</h4>
-                      <p className="text-sm text-slate-400 font-bold uppercase tracking-widest">{t('CATALOG.MODAL.DROP_SUB')}</p>
-                   </div>
+                      <div className="flex gap-2 border-b border-slate-200 p-3 dark:border-white/10">
+                        <button type="button" onClick={startManualFile} className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-xs font-bold text-white hover:bg-blue-500"><Plus size={14} /> Archivo</button>
+                        <button type="button" onClick={() => fileInputRef.current?.click()} className="flex items-center justify-center rounded-lg border border-slate-200 px-3 text-slate-500 hover:bg-slate-100 dark:border-white/10 dark:hover:bg-white/5" aria-label="Subir archivos"><UploadCloud size={16} /></button>
+                        <input ref={fileInputRef} type="file" multiple accept={ALLOWED_EXTENSIONS.map(ext => `.${ext}`).join(',')} className="hidden" onChange={e => { if (e.target.files) addFilesToList(Array.from(e.target.files)); e.target.value = ''; }} />
+                      </div>
+                      <div className="flex-1 overflow-y-auto p-2">
+                        {directoryTree.length ? renderTree(directoryTree) : (
+                          <div className="flex h-full min-h-40 flex-col items-center justify-center gap-3 px-4 text-center text-slate-500">
+                            <Folder size={32} className="opacity-40" />
+                            <p className="text-xs">Crea un archivo o sube código para empezar.</p>
+                          </div>
+                        )}
+                      </div>
+                      <div
+                        onDragEnter={handleDrag}
+                        onDragLeave={handleDrag}
+                        onDragOver={handleDrag}
+                        onDrop={handleDrop}
+                        className={`m-3 rounded-xl border border-dashed px-3 py-4 text-center text-[11px] text-slate-500 transition ${dragActive ? 'border-blue-500 bg-blue-500/10 text-blue-400' : 'border-slate-300 dark:border-white/10'}`}
+                      >Suelta aquí archivos .tsx, .ts, .js, .html o .css</div>
+                    </aside>
 
-                   <div className="flex-1 space-y-3 overflow-y-auto max-h-[300px] pr-4 scrollbar-thin scrollbar-thumb-blue-500/20">
-                      {uploadedFiles.length === 0 && manualFiles.length === 0 && (
-                        <div className="flex items-center justify-center py-12 text-slate-400 font-black uppercase text-xs tracking-widest opacity-30 gap-3">
-                           <AlertCircle size={20} /> {t('CATALOG.MODAL.EMPTY_BUFFER')}
-                        </div>
-                      )}
-                      
-                      {uploadedFiles.map((file, i) => (
-                        <div key={`up-${i}`} className="flex items-center justify-between p-5 rounded-2xl bg-white dark:bg-white/5 border border-slate-200 dark:border-white/10 group animate-in slide-in-from-right-4">
-                           <div className="flex items-center gap-4">
-                              <FileCheck className="text-emerald-500" size={24} />
-                              <div>
-                                 <p className="text-sm font-black dark:text-white">{file.name}</p>
-                                 <p className="text-[10px] font-bold text-slate-400 uppercase">{t('CATALOG.MODAL.FILE_EXTERNAL')} — {(file.size / 1024).toFixed(1)} KB</p>
-                              </div>
-                           </div>
-                           <button onClick={() => removeUploadedFile(i)} className="p-2 text-slate-400 hover:text-red-500 transition-colors"><Trash2 size={18} /></button>
-                        </div>
-                      ))}
-
-                      {manualFiles.map((file, i) => (
-                        <div key={`man-${i}`} className={`flex items-center justify-between p-5 rounded-2xl bg-white dark:bg-white/5 border group animate-in slide-in-from-right-4 ${activeManualIndex === i ? 'border-blue-500/60' : 'border-blue-500/20'}`}>
-                           <div className="flex items-center gap-4">
-                              <Code2 className="text-blue-500" size={24} />
-                              <button type="button" onClick={() => openManualFile(file, i)} className="text-left">
-                                 <p className="text-sm font-black dark:text-white">{file.nombre}</p>
-                                 <p className="text-[10px] font-bold text-slate-400 uppercase">{t('CATALOG.MODAL.FILE_INTERNAL')} — {file.contenido.split(/\r\n|\r|\n/).length} líneas</p>
-                              </button>
-                           </div>
-                           <button type="button" onClick={() => removeManualFile(i)} className="p-2 text-slate-400 hover:text-red-500 transition-colors"><Trash2 size={18} /></button>
-                        </div>
-                      ))}
-                   </div>
-
-                   <div className="overflow-hidden rounded-3xl border border-slate-700 bg-[#0b1120] shadow-2xl">
-                      <div className="flex flex-col gap-3 border-b border-white/10 bg-[#111827] p-4 sm:flex-row sm:items-center sm:justify-between">
+                    <section className="flex min-h-[520px] min-w-0 flex-col overflow-hidden rounded-2xl border border-slate-700 bg-[#0b1120] shadow-xl lg:min-h-0">
+                      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-[#111827] px-4 py-3">
                         <div className="flex min-w-0 items-center gap-3">
                           <div className="flex gap-1.5" aria-hidden="true"><span className="h-2.5 w-2.5 rounded-full bg-rose-400" /><span className="h-2.5 w-2.5 rounded-full bg-amber-300" /><span className="h-2.5 w-2.5 rounded-full bg-emerald-400" /></div>
-                          <span className="truncate text-xs font-bold text-slate-300">{currentManualFile.nombre || 'Nuevo archivo'}</span>
+                          <span className="truncate text-xs font-bold text-slate-300">{currentManualFile.nombre || 'Selecciona o crea un archivo'}</span>
                         </div>
-                        <button type="button" onClick={startManualFile} className="inline-flex items-center justify-center gap-2 rounded-xl border border-blue-400/20 px-3 py-2 text-xs font-bold text-blue-300 transition hover:bg-blue-400/10"><Plus size={14} /> Nuevo archivo</button>
-                      </div>
-
-                      <div className="flex items-center gap-3 border-b border-white/5 px-4 py-3">
-                        <FileCode size={16} className="shrink-0 text-blue-400" />
-                        <input
-                          type="text"
-                          placeholder="src/App.tsx"
-                          aria-label="Nombre del archivo"
-                          className="min-w-0 flex-1 bg-transparent text-sm font-mono font-semibold text-slate-100 outline-none placeholder:text-slate-600"
-                          value={currentManualFile.nombre}
-                          onChange={e => setCurrentManualFile({ ...currentManualFile, nombre: e.target.value })}
-                        />
                         <span className="rounded-lg bg-white/5 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">{editorExtension}</span>
                       </div>
-
-                      <div className="flex h-[min(52vh,560px)] min-h-[320px] overflow-hidden bg-[#0b1120]">
-                        <div
-                          ref={editorGutterRef}
-                          aria-hidden="true"
-                          className="w-12 shrink-0 overflow-hidden border-r border-white/5 bg-[#0e1627] py-4 text-right font-mono text-xs leading-6 text-slate-600 sm:w-14"
-                        >
+                      <div className="flex items-center gap-3 border-b border-white/5 px-4 py-3">
+                        <FileCode size={16} className="shrink-0 text-blue-400" />
+                        <input type="text" placeholder="src/App.tsx" aria-label="Ruta y nombre del archivo" className="min-w-0 flex-1 bg-transparent text-sm font-mono font-semibold text-slate-100 outline-none placeholder:text-slate-600" value={currentManualFile.nombre} onChange={e => setCurrentManualFile({ ...currentManualFile, nombre: e.target.value })} />
+                        <button type="button" onClick={handleAddManualFile} disabled={!currentManualFile.nombre.trim()} className="inline-flex shrink-0 items-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-xs font-bold text-white hover:bg-blue-500 disabled:opacity-40"><Save size={14} /> {activeManualIndex === null ? 'Guardar archivo' : 'Guardar cambios'}</button>
+                      </div>
+                      <div className="flex min-h-0 flex-1 overflow-hidden bg-[#0b1120]">
+                        <div ref={editorGutterRef} aria-hidden="true" className="w-12 shrink-0 overflow-hidden border-r border-white/5 bg-[#0e1627] py-4 text-right font-mono text-xs leading-6 text-slate-600 sm:w-14">
                           {Array.from({ length: editorLineCount }, (_, index) => <div key={index} className="pr-3">{index + 1}</div>)}
                         </div>
                         <div className="relative min-w-0 flex-1 overflow-hidden">
-                          <pre
-                            ref={editorHighlightRef}
-                            aria-hidden="true"
-                            className="pointer-events-none absolute inset-0 m-0 overflow-hidden whitespace-pre px-4 py-4 font-mono text-[13px] leading-6 sm:px-5"
-                          ><code>{highlightedTokens.map((token, index) => <span key={`${index}-${token.value}`} className={token.color}>{token.value}</span>)}</code></pre>
-                          <textarea
-                            aria-label={`Contenido del archivo ${editorExtension.toUpperCase()}`}
-                            spellCheck={false}
-                            autoCapitalize="off"
-                            autoComplete="off"
-                            value={currentManualFile.contenido}
-                            onChange={e => setCurrentManualFile({ ...currentManualFile, contenido: e.target.value })}
-                            onKeyDown={handleEditorKeyDown}
-                            onScroll={e => {
-                              if (editorGutterRef.current) editorGutterRef.current.scrollTop = e.currentTarget.scrollTop;
-                              if (editorHighlightRef.current) {
-                                editorHighlightRef.current.scrollTop = e.currentTarget.scrollTop;
-                                editorHighlightRef.current.scrollLeft = e.currentTarget.scrollLeft;
-                              }
-                            }}
-                            placeholder={editorExtension === 'html' ? '<main></main>' : editorExtension === 'css' ? '.container {\n  display: flex;\n}' : '// Escribe tu código aquí'}
-                            className="absolute inset-0 h-full w-full resize-none overflow-auto whitespace-pre bg-transparent px-4 py-4 font-mono text-[13px] leading-6 text-transparent caret-slate-100 outline-none selection:bg-blue-500/30 placeholder:text-slate-700 sm:px-5"
-                          />
+                          <pre ref={editorHighlightRef} aria-hidden="true" className="pointer-events-none absolute inset-0 m-0 overflow-hidden whitespace-pre px-4 py-4 font-mono text-[13px] leading-6 sm:px-5"><code>{highlightedTokens.map((token, index) => <span key={`${index}-${token.value}`} className={token.color}>{token.value}</span>)}</code></pre>
+                          <textarea aria-label={`Contenido del archivo ${editorExtension.toUpperCase()}`} spellCheck={false} autoCapitalize="off" autoComplete="off" value={currentManualFile.contenido} onChange={e => setCurrentManualFile({ ...currentManualFile, contenido: e.target.value })} onKeyDown={handleEditorKeyDown} onScroll={e => { if (editorGutterRef.current) editorGutterRef.current.scrollTop = e.currentTarget.scrollTop; if (editorHighlightRef.current) { editorHighlightRef.current.scrollTop = e.currentTarget.scrollTop; editorHighlightRef.current.scrollLeft = e.currentTarget.scrollLeft; } }} placeholder={editorExtension === 'html' ? '<main></main>' : editorExtension === 'css' ? '.container {\n  display: flex;\n}' : '// Escribe tu código aquí'} className="absolute inset-0 h-full w-full resize-none overflow-auto whitespace-pre bg-transparent px-4 py-4 font-mono text-[13px] leading-6 text-transparent caret-slate-100 outline-none selection:bg-blue-500/30 placeholder:text-slate-700 sm:px-5" />
                         </div>
                       </div>
-
-                      <div className="flex flex-col gap-3 border-t border-white/10 bg-[#111827] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-                        <span className="text-[11px] font-medium text-slate-500">{editorLineCount} {editorLineCount === 1 ? 'línea' : 'líneas'} · {currentManualFile.contenido.length} caracteres · {editorExtension.toUpperCase()} · .tsx .ts .js .html .css</span>
-                        <button
-                          type="button"
-                          onClick={handleAddManualFile}
-                          className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-bold text-white shadow-lg shadow-blue-900/30 transition hover:bg-blue-500 active:scale-[0.98]"
-                        >
-                          <Save size={14} /> {activeManualIndex === null ? 'Agregar al proyecto' : 'Guardar cambios'}
-                        </button>
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 bg-[#111827] px-4 py-3 text-[11px] font-medium text-slate-500">
+                        <span>{editorLineCount} {editorLineCount === 1 ? 'línea' : 'líneas'} · {currentManualFile.contenido.length} caracteres</span>
+                        <span>Lenguajes admitidos: TSX · TS · JS · HTML · CSS</span>
                       </div>
-                   </div>
-                </div>
-              </div>
+                    </section>
+                  </div>
 
-              <div className="p-10 border-t border-slate-100 dark:border-white/5 flex gap-6 bg-slate-50/50 dark:bg-white/[0.02]">
-                <button 
-                  onClick={() => { setShowCreateModal(false); resetState(); }}
-                  className="flex-1 py-5 text-slate-400 font-black hover:text-slate-900 dark:hover:text-white transition-all uppercase tracking-[0.2em] text-[10px]"
-                >
-                  {t('CATALOG.MODAL.CANCEL')}
-                </button>
-                <button 
-                  onClick={handleCreateProject}
-                  disabled={isSaving || (uploadedFiles.length === 0 && manualFiles.length === 0)}
-                  className="flex-[2] py-5 bg-emerald-500 hover:bg-emerald-600 disabled:opacity-30 disabled:grayscale text-white rounded-[2.5rem] font-black shadow-2xl shadow-emerald-500/30 flex items-center justify-center gap-3 transition-all hover:scale-[1.02] active:scale-95"
-                >
-                  {isSaving ? (
-                    <><Activity className="animate-spin" size={24} /> {t('CATALOG.MODAL.SAVING').toUpperCase()}</>
-                  ) : (
-                    <><Save size={24} /> {t('CATALOG.MODAL.SUBMIT').toUpperCase()}</>
-                  )}
-                </button>
-              </div>
-
+                  <div className="flex justify-end border-t border-slate-200 pt-4 dark:border-white/10">
+                    <div className="flex flex-col items-end gap-2">
+                      {hasUnsavedEditorChanges && <span className="text-xs text-amber-500">Guarda los cambios del archivo antes de continuar.</span>}
+                      <button type="button" onClick={() => setRepoStage('details')} disabled={(workspaceFiles.length === 0 && !editingProject) || hasUnsavedEditorChanges} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-6 py-3 text-sm font-bold text-white shadow-lg shadow-blue-900/20 transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-40">Siguiente: detalles <ChevronRight size={17} /></button>
+                    </div>
+                  </div>
+                </main>
+              ) : (
+                <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col justify-center py-6">
+                  <div className="mb-6 flex items-center justify-between">
+                    <div><h3 className="text-2xl font-black text-slate-900 dark:text-white">Detalles del repositorio</h3><p className="mt-1 text-sm text-slate-500">Define cómo se mostrará tu proyecto en Devvia.</p></div>
+                    {!editingProject && <button type="button" onClick={() => setRepoStage('files')} className="inline-flex items-center gap-2 rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/5"><ArrowLeft size={14} /> Volver al editor</button>}
+                  </div>
+                  {!editingProject && <div className="mb-5 rounded-xl border border-blue-500/20 bg-blue-500/5 px-4 py-3 text-xs text-slate-500 dark:text-slate-400">{workspaceFiles.length} archivos listos para publicar</div>}
+                  <div className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-white/10 dark:bg-[#101521] sm:p-8">
+                    <label className="block space-y-2"><span className="text-xs font-bold uppercase tracking-wider text-slate-500">{t('CATALOG.MODAL.NAME')}</span><input type="text" placeholder="my-awesome-project" className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-semibold text-slate-900 outline-none focus:border-blue-500 dark:border-white/10 dark:bg-white/5 dark:text-white" value={newProject.nombre} onChange={e => setNewProject({ ...newProject, nombre: e.target.value })} /></label>
+                    <label className="block space-y-2"><span className="text-xs font-bold uppercase tracking-wider text-slate-500">{t('CATALOG.MODAL.DESC')}</span><textarea placeholder="Describe brevemente el objetivo del proyecto..." rows={4} className="w-full resize-y rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-900 outline-none focus:border-blue-500 dark:border-white/10 dark:bg-white/5 dark:text-white" value={newProject.descripcion} onChange={e => setNewProject({ ...newProject, descripcion: e.target.value })} /></label>
+                    <div className="grid gap-5 sm:grid-cols-2">
+                      <label className="block space-y-2"><span className="text-xs font-bold uppercase tracking-wider text-slate-500">{t('CATALOG.MODAL.LANG')}</span><select className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-900 outline-none focus:border-blue-500 dark:border-white/10 dark:bg-[#151a27] dark:text-white" value={newProject.lenguaje} onChange={e => setNewProject({ ...newProject, lenguaje: e.target.value })}><option value="TypeScript">TypeScript</option><option value="JavaScript">JavaScript</option><option value="HTML/CSS">HTML/CSS</option><option value="Otro">Otro</option></select></label>
+                      <div className="space-y-2"><span className="text-xs font-bold uppercase tracking-wider text-slate-500">{t('CATALOG.MODAL.VISIBILITY')}</span><div className="flex rounded-xl border border-slate-200 bg-slate-50 p-1 dark:border-white/10 dark:bg-white/5"><button type="button" onClick={() => setNewProject({ ...newProject, publico: true })} className={`flex-1 rounded-lg px-3 py-2.5 text-xs font-bold transition ${newProject.publico ? 'bg-blue-600 text-white' : 'text-slate-500'}`}>{t('CATALOG.MODAL.PUBLIC')}</button><button type="button" onClick={() => setNewProject({ ...newProject, publico: false })} className={`flex-1 rounded-lg px-3 py-2.5 text-xs font-bold transition ${!newProject.publico ? 'bg-slate-700 text-white' : 'text-slate-500'}`}>{t('CATALOG.MODAL.PRIVATE')}</button></div></div>
+                    </div>
+                    <label className="block space-y-2"><span className="text-xs font-bold uppercase tracking-wider text-slate-500">{t('CATALOG.MODAL.TAGS')}</span><input type="text" placeholder="React, TypeScript, UI" className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-900 outline-none focus:border-blue-500 dark:border-white/10 dark:bg-white/5 dark:text-white" value={newProject.tagsString} onChange={e => setNewProject({ ...newProject, tagsString: e.target.value })} /></label>
+                  </div>
+                  <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+                    <button type="button" onClick={() => { setShowCreateModal(false); resetState(); }} className="rounded-xl border border-slate-300 px-5 py-3 text-sm font-bold text-slate-600 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/5">Cancelar</button>
+                    <button type="button" onClick={handleCreateProject} disabled={isSaving || !newProject.nombre.trim() || !newProject.descripcion.trim() || (!editingProject && workspaceFiles.length === 0)} className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-6 py-3 text-sm font-bold text-white shadow-lg shadow-emerald-900/20 transition hover:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-40">{isSaving ? <Activity size={17} className="animate-spin" /> : <Save size={17} />}{isSaving ? t('CATALOG.MODAL.SAVING') : t('CATALOG.MODAL.SUBMIT')}</button>
+                  </div>
+                </main>
+              )}
             </div>
-          </div>
+          </section>
         )}
       </div>
     </div>

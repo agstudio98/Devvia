@@ -60,7 +60,7 @@ const createProject = async (projectData, userId, files = []) => {
   // 2. Procesar Archivos Físicos (Multer)
   if (files && Array.isArray(files) && files.length > 0) {
     files.forEach(file => {
-      if (!isValidExtension(file.originalname)) {
+      if (!isValidExtension(file.originalname) || /[\\/]/.test(file.originalname)) {
         throwError(`Archivo no permitido: ${file.originalname}`);
       }
       processedFiles.push({
@@ -79,7 +79,9 @@ const createProject = async (projectData, userId, files = []) => {
       const parsedManual = typeof manualFiles === 'string' ? JSON.parse(manualFiles) : manualFiles;
       if (Array.isArray(parsedManual)) {
         parsedManual.forEach(f => {
-          if (!f.nombre || !isValidExtension(f.nombre)) {
+          const ruta = String(f.ruta || '').replace(/\\/g, '/');
+          const routeParts = ruta.split('/').filter(Boolean);
+          if (!f.nombre || !isValidExtension(f.nombre) || /[\\/]/.test(f.nombre) || ruta.startsWith('/') || /^[a-zA-Z]:/.test(ruta) || routeParts.some(part => part === '.' || part === '..')) {
             throwError(`Extensión no válida en archivo manual: ${f.nombre || 'Sin nombre'}`);
           }
           processedFiles.push({
@@ -87,7 +89,7 @@ const createProject = async (projectData, userId, files = []) => {
             contenido: f.contenido || '',
             mimetype: 'text/plain',
             size: Buffer.byteLength(f.contenido || '', 'utf8'),
-            ruta: f.ruta || ''
+            ruta: routeParts.join('/')
           });
         });
       }
