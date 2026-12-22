@@ -1,4 +1,7 @@
 const Order = require('../models/Order');
+const Job = require('../models/Job');
+const Conversation = require('../models/Conversation');
+const Notification = require('../models/Notification');
 
 /**
  * SERVICIO DE ÓRDENES / POSTULACIONES
@@ -23,12 +26,23 @@ const applyToJob = async (orderData, userId) => {
     throw new Error('Ya te has postulado a este empleo');
   }
 
-  return await Order.create({ 
+  const job = await Job.findOne({ _id: empleoId, active: true });
+  if (!job) throw new Error('El puesto ya no está disponible');
+  const order = await Order.create({
     empleoId, 
     usuario: userId,
-    puesto,
-    empresa
+    puesto: job.title || puesto,
+    empresa: job.company || empresa,
+    empleador: job.postedBy
   });
+  await Notification.create({ user: userId, type: 'application_sent', title: 'Postulación enviada', message: `Tu postulación para ${job.title} fue enviada.`, order: order._id });
+  if (job.postedBy && job.postedBy.toString() !== userId.toString()) {
+    const conversation = await Conversation.create({ participants: [userId, job.postedBy], job: job._id, order: order._id, status: 'pending' });
+    order.conversation = conversation._id;
+    await order.save();
+    await Notification.create({ user: job.postedBy, type: 'new_applicant', title: 'Nueva postulación', message: `Un miembro se postuló a ${job.title}. Aceptá la invitación para iniciar el chat.`, order: order._id, conversation: conversation._id });
+  }
+  return order;
 };
 
 /**

@@ -5,6 +5,8 @@ const orderSchema = new mongoose.Schema({
   usuario: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   puesto: { type: String },
   empresa: { type: String },
+  empleador: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  conversation: { type: mongoose.Schema.Types.ObjectId, ref: 'Conversation' },
   estado: { type: String, default: 'Enviada' },
   fecha: { type: Date, default: Date.now },
 }, { timestamps: true });

@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrowserRouter as Router, Routes, Route, useNavigate } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
 import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
 import { Support } from './components/Support';
@@ -11,6 +11,7 @@ import { UserPage } from './pages/User';
 import { Catalog } from './pages/Catalog';
 import { useAuth } from './context/AuthContext';
 import { AdminJobReview } from './pages/Portal/AdminJobReview';
+import { ChatPage } from './pages/Chat';
 
 /**
  * COMPONENTE PRINCIPAL: App
@@ -46,6 +47,7 @@ const App: React.FC = () => {
             {/* Las páginas reciben el estado de autenticación para su lógica interna */}
             <Route path="/" element={<Home isLoggedIn={isLoggedIn} user={user} />} />
             <Route path="/portal" element={<Portal isLoggedIn={isLoggedIn} user={user} />} />
+            <Route path="/chat" element={<ChatPage />} />
             <Route path="/portal/revision-privada" element={<AdminJobReview />} />
             <Route path="/forum" element={<Forum isLoggedIn={isLoggedIn} user={user} />} />
             <Route path="/support" element={<SupportPage />} />
