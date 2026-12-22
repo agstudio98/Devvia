@@ -14,7 +14,7 @@ import { useDialog } from '../context/DialogContext';
  * EXTENSIONES PERMITIDAS
  */
 const ALLOWED_EXTENSIONS = [
-  'tsx', 'ts', 'js', 'html', 'css'
+  'tsx', 'ts', 'js', 'py', 'html', 'css'
 ];
 
 const syntaxTokens = (code: string, extension: string) => {
@@ -166,6 +166,8 @@ export const Catalog: React.FC = () => {
   const [manualFiles, setManualFiles] = useState<ProjectFile[]>([]);
   const [currentManualFile, setCurrentManualFile] = useState({ nombre: '', contenido: '', ruta: '' });
   const [activeManualIndex, setActiveManualIndex] = useState<number | null>(null);
+  const [editorView, setEditorView] = useState<'code' | 'preview' | 'console'>('code');
+  const [consoleOutput, setConsoleOutput] = useState<string[]>([]);
   const editorLineCount = currentManualFile.contenido.split(/\r\n|\r|\n/).length;
   
   const [isSaving, setIsSaving] = useState(false);
@@ -175,6 +177,28 @@ export const Catalog: React.FC = () => {
   const editorHighlightRef = useRef<HTMLElement>(null);
   const editorExtension = currentManualFile.nombre.split('.').pop()?.toLowerCase() || 'tsx';
   const highlightedTokens = syntaxTokens(currentManualFile.contenido, editorExtension);
+  const previewFiles = [...manualFiles];
+  const previewHtml = (() => {
+    const files = [...previewFiles];
+    if (currentManualFile.nombre.trim()) {
+      const current = { ...currentManualFile, nombre: currentManualFile.nombre.replace(/\\/g, '/') };
+      const index = files.findIndex(file => [file.ruta, file.nombre].filter(Boolean).join('/') === current.nombre);
+      if (index >= 0) files[index] = current; else files.push(current);
+    }
+    const get = (extension: string) => files.find(file => file.nombre.toLowerCase().endsWith(extension))?.contenido || '';
+    const html = get('.html') || '<main><h1>Vista previa Devvia</h1><p>Crea un archivo HTML para comenzar.</p></main>';
+    return html.replace(/<\/head>/i, `<style>${get('.css')}</style></head>`).replace(/<\/body>/i, `<script>${get('.js')}</script></body>`);
+  })();
+  const runCode = () => {
+    if (editorExtension === 'py') { setConsoleOutput(['Python requiere un entorno de ejecución.']); return; }
+    if (editorExtension === 'ts' || editorExtension === 'tsx') { setConsoleOutput(['La ejecución de TypeScript/TSX requiere compilador.']); return; }
+    if (editorExtension !== 'js') { setConsoleOutput(['Selecciona un archivo .js para ejecutarlo.']); return; }
+    const lines: string[] = [];
+    try {
+      new Function('console', currentManualFile.contenido)({ log: (...values: unknown[]) => lines.push(values.map(value => typeof value === 'string' ? value : JSON.stringify(value)).join(' ')), error: (...values: unknown[]) => lines.push(`Error: ${values.join(' ')}`), warn: (...values: unknown[]) => lines.push(`Aviso: ${values.join(' ')}`) });
+      setConsoleOutput(lines.length ? lines : ['Ejecución finalizada sin salida.']);
+    } catch (error) { setConsoleOutput([error instanceof Error ? `${error.name}: ${error.message}` : String(error)]); }
+  };
   const workspaceFiles: WorkspaceFile[] = [
     ...manualFiles.map((file, index) => ({ name: [file.ruta, file.nombre].filter(Boolean).join('/'), source: 'manual' as const, index })),
     ...uploadedFiles.map((file, index) => ({ name: file.webkitRelativePath || file.name, source: 'upload' as const, index }))
@@ -713,12 +737,16 @@ export const Catalog: React.FC = () => {
                         </div>
                         <span className="rounded-lg bg-white/5 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">{editorExtension}</span>
                       </div>
-                      <div className="flex items-center gap-3 border-b border-white/5 px-4 py-3">
+                      <div className="flex items-center gap-2 border-b border-white/5 px-4 py-2">
+                        {(['code', ...(manualFiles.some(file => file.nombre.endsWith('.html')) || currentManualFile.nombre.endsWith('.html') || currentManualFile.nombre.endsWith('.css') || currentManualFile.nombre.endsWith('.js') ? ['preview'] : []), ...(editorExtension === 'js' || editorExtension === 'ts' || editorExtension === 'tsx' || editorExtension === 'py' ? ['console'] : [])] as Array<'code' | 'preview' | 'console'>).map(view => <button key={view} type="button" onClick={() => setEditorView(view)} className={`rounded-lg px-3 py-2 text-xs font-bold ${editorView === view ? 'bg-blue-600 text-white' : 'text-slate-400 hover:bg-white/5'}`}>{view === 'code' ? 'Código' : view === 'preview' ? 'Vista real' : 'Consola'}</button>)}
+                        {editorView === 'console' && <button type="button" onClick={runCode} className="ml-auto inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white"><Terminal size={14} /> Ejecutar</button>}
+                      </div>
+                      {editorView === 'code' && <div className="flex items-center gap-3 border-b border-white/5 px-4 py-3">
                         <FileCode size={16} className="shrink-0 text-blue-400" />
                         <input type="text" placeholder="src/App.tsx" aria-label="Ruta y nombre del archivo" className="min-w-0 flex-1 bg-transparent text-sm font-mono font-semibold text-slate-100 outline-none placeholder:text-slate-600" value={currentManualFile.nombre} onChange={e => setCurrentManualFile({ ...currentManualFile, nombre: e.target.value })} />
                         <button type="button" onClick={handleAddManualFile} disabled={!currentManualFile.nombre.trim()} className="inline-flex shrink-0 items-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-xs font-bold text-white hover:bg-blue-500 disabled:opacity-40"><Save size={14} /> {activeManualIndex === null ? 'Guardar archivo' : 'Guardar cambios'}</button>
-                      </div>
-                      <div className="flex min-h-0 flex-1 overflow-hidden bg-[#0b1120]">
+                      </div>}
+                      {editorView === 'code' && <div className="flex min-h-0 flex-1 overflow-hidden bg-[#0b1120]">
                         <div ref={editorGutterRef} aria-hidden="true" className="w-12 shrink-0 overflow-hidden border-r border-white/5 bg-[#0e1627] py-4 text-right font-mono text-xs leading-6 text-slate-600 sm:w-14">
                           {Array.from({ length: editorLineCount }, (_, index) => <div key={index} className="pr-3">{index + 1}</div>)}
                         </div>
@@ -726,7 +754,9 @@ export const Catalog: React.FC = () => {
                           <pre ref={editorHighlightRef} aria-hidden="true" className="pointer-events-none absolute inset-0 m-0 overflow-hidden whitespace-pre px-4 py-4 font-mono text-[13px] leading-6 sm:px-5"><code>{highlightedTokens.map((token, index) => <span key={`${index}-${token.value}`} className={token.color}>{token.value}</span>)}</code></pre>
                           <textarea aria-label={`Contenido del archivo ${editorExtension.toUpperCase()}`} spellCheck={false} autoCapitalize="off" autoComplete="off" value={currentManualFile.contenido} onChange={e => setCurrentManualFile({ ...currentManualFile, contenido: e.target.value })} onKeyDown={handleEditorKeyDown} onScroll={e => { if (editorGutterRef.current) editorGutterRef.current.scrollTop = e.currentTarget.scrollTop; if (editorHighlightRef.current) { editorHighlightRef.current.scrollTop = e.currentTarget.scrollTop; editorHighlightRef.current.scrollLeft = e.currentTarget.scrollLeft; } }} placeholder={editorExtension === 'html' ? '<main></main>' : editorExtension === 'css' ? '.container {\n  display: flex;\n}' : '// Escribe tu código aquí'} className="absolute inset-0 h-full w-full resize-none overflow-auto whitespace-pre bg-transparent px-4 py-4 font-mono text-[13px] leading-6 text-transparent caret-slate-100 outline-none selection:bg-blue-500/30 placeholder:text-slate-700 sm:px-5" />
                         </div>
-                      </div>
+                      </div>}
+                      {editorView === 'preview' && <iframe title="Vista real del proyecto" sandbox="allow-scripts" srcDoc={previewHtml} className="min-h-[420px] flex-1 bg-white" />}
+                      {editorView === 'console' && <div className="min-h-[420px] flex-1 overflow-auto bg-[#080d17] p-4 font-mono text-xs text-slate-200"><div className="mb-3 flex items-center justify-between text-slate-500"><span>Salida de ejecución · {editorExtension.toUpperCase()}</span><button type="button" onClick={() => setConsoleOutput([])} className="hover:text-white">Limpiar</button></div>{consoleOutput.length ? consoleOutput.map((line, index) => <div key={index} className="border-t border-white/5 py-2">{line}</div>) : <p className="text-slate-600">Pulsa Ejecutar para iniciar el código.</p>}</div>}
                       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 bg-[#111827] px-4 py-3 text-[11px] font-medium text-slate-500">
                         <span>{editorLineCount} {editorLineCount === 1 ? 'línea' : 'líneas'} · {currentManualFile.contenido.length} caracteres</span>
                         <span>Lenguajes admitidos: TSX · TS · JS · HTML · CSS</span>
