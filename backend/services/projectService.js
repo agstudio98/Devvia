@@ -5,8 +5,7 @@ const JSZip = require('jszip');
  * EXTENSIONES PERMITIDAS
  */
 const ALLOWED_EXTENSIONS = [
-  'js', 'jsx', 'ts', 'tsx', 'py', 'go', 'rs', 'c', 'cpp', 'h', 'hpp', 
-  'java', 'html', 'css', 'scss', 'json', 'md', 'yml', 'yaml', 'sh', 'sql'
+  'tsx', 'ts', 'js', 'html', 'css'
 ];
 
 const isValidExtension = (fileName) => {

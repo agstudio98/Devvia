@@ -15,9 +15,61 @@ import { useDialog } from '../context/DialogContext';
  * EXTENSIONES PERMITIDAS
  */
 const ALLOWED_EXTENSIONS = [
-  'js', 'jsx', 'ts', 'tsx', 'py', 'go', 'rs', 'c', 'cpp', 'h', 'hpp', 
-  'java', 'html', 'css', 'scss', 'json', 'md', 'yml', 'yaml', 'sh', 'sql'
+  'tsx', 'ts', 'js', 'html', 'css'
 ];
+
+const syntaxTokens = (code: string, extension: string) => {
+  const ext = extension.toLowerCase();
+  const isHtml = ext === 'html';
+  const isCss = ext === 'css';
+  const tokenPattern = isHtml
+    ? /<!--[\s\S]*?-->|<!DOCTYPE[^>]*>|<\/?[A-Za-z][\w:-]*|\/?>|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|&[\w#]+;/gi
+    : isCss
+      ? /\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|@[\w-]+|#[\da-f]{3,8}\b|--[\w-]+|[A-Za-z_-][\w-]*(?=\s*:)|\b\d+(?:\.\d+)?(?:px|rem|em|vh|vw|%|s|ms)?\b|[.#][\w-]+/gi
+      : /\/\/[^\n]*|\/\*[\s\S]*?\*\/|`(?:\\.|[^`\\])*`|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|<\/?[A-Za-z][\w.-]*|\b(?:as|async|await|break|case|catch|class|const|continue|default|else|export|extends|false|finally|for|from|function|if|import|in|interface|let|new|null|of|return|static|switch|this|throw|true|try|type|undefined|var|while|yield)\b|\b\d+(?:\.\d+)?\b|\b[A-Za-z_$][\w$]*\b/g;
+
+  const tokens: Array<{ value: string; color: string }> = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = tokenPattern.exec(code)) !== null) {
+    const value = match[0];
+    const index = match.index;
+    if (index > lastIndex) tokens.push({ value: code.slice(lastIndex, index), color: 'text-slate-200' });
+    let color = 'text-sky-300';
+    const before = code.slice(0, index);
+    const after = code.slice(index + value.length);
+
+    if (isHtml) {
+      if (value.startsWith('<!--') || value.startsWith('<!DOCTYPE')) color = 'text-slate-500';
+      else if (value.startsWith('<') || value === '>' || value === '/>') color = 'text-blue-300';
+      else if (value.startsWith('"') || value.startsWith("'") || value.startsWith('&')) color = 'text-amber-300';
+      else if (/^[\w:-]+$/.test(value)) color = /^(class|id|src|href|alt|type|value|name|style|aria-[\w-]+|data-[\w-]+)$/i.test(value) ? 'text-violet-300' : 'text-emerald-300';
+    } else if (isCss) {
+      if (value.startsWith('/*')) color = 'text-slate-500';
+      else if (value.startsWith('"') || value.startsWith("'")) color = 'text-amber-300';
+      else if (value.startsWith('@')) color = 'text-violet-300';
+      else if (value.startsWith('#') && /^#[\da-f]{3,8}$/i.test(value)) color = 'text-rose-300';
+      else if (value.startsWith('--')) color = 'text-cyan-300';
+      else if (/^[.#]/.test(value)) color = 'text-emerald-300';
+      else if (/^\d/.test(value)) color = 'text-orange-300';
+      else color = 'text-sky-300';
+    } else {
+      if (value.startsWith('//') || value.startsWith('/*')) color = 'text-slate-500';
+      else if (value.startsWith('"') || value.startsWith("'") || value.startsWith('`')) color = 'text-amber-300';
+      else if (value.startsWith('<')) color = 'text-blue-300';
+      else if (/^\d/.test(value)) color = 'text-orange-300';
+      else if (/^(true|false|null|undefined)$/.test(value)) color = 'text-rose-300';
+      else if (/^(as|async|await|break|case|catch|class|const|continue|default|else|export|extends|finally|for|from|function|if|import|in|interface|let|new|of|return|static|switch|this|throw|try|type|var|while|yield)$/.test(value)) color = 'text-violet-300';
+      else if (/\b(const|let|var|function|class|interface|type)\s+$/.test(before)) color = 'text-cyan-300';
+      else if (/\.\s*$/.test(before)) color = 'text-sky-200';
+      else if (/^\s*\(/.test(after)) color = 'text-emerald-300';
+    }
+    tokens.push({ value, color });
+    lastIndex = index + value.length;
+  }
+  if (lastIndex < code.length) tokens.push({ value: code.slice(lastIndex), color: 'text-slate-200' });
+  return tokens;
+};
 
 interface ProjectFile {
   nombre: string;
@@ -73,6 +125,9 @@ export const Catalog: React.FC = () => {
   const [dragActive, setDragActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const editorGutterRef = useRef<HTMLDivElement>(null);
+  const editorHighlightRef = useRef<HTMLElement>(null);
+  const editorExtension = currentManualFile.nombre.split('.').pop()?.toLowerCase() || 'tsx';
+  const highlightedTokens = syntaxTokens(currentManualFile.contenido, editorExtension);
 
   useEffect(() => {
     const initCatalog = async () => {
@@ -648,7 +703,7 @@ export const Catalog: React.FC = () => {
                           value={currentManualFile.nombre}
                           onChange={e => setCurrentManualFile({ ...currentManualFile, nombre: e.target.value })}
                         />
-                        <span className="hidden rounded-lg bg-white/5 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 sm:inline">{currentManualFile.nombre.split('.').pop() || 'code'}</span>
+                        <span className="rounded-lg bg-white/5 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">{editorExtension}</span>
                       </div>
 
                       <div className="flex h-[min(52vh,560px)] min-h-[320px] overflow-hidden bg-[#0b1120]">
@@ -659,20 +714,35 @@ export const Catalog: React.FC = () => {
                         >
                           {Array.from({ length: editorLineCount }, (_, index) => <div key={index} className="pr-3">{index + 1}</div>)}
                         </div>
-                        <textarea
-                          aria-label="Contenido del archivo"
-                          spellCheck={false}
-                          value={currentManualFile.contenido}
-                          onChange={e => setCurrentManualFile({ ...currentManualFile, contenido: e.target.value })}
-                          onKeyDown={handleEditorKeyDown}
-                          onScroll={e => { if (editorGutterRef.current) editorGutterRef.current.scrollTop = e.currentTarget.scrollTop; }}
-                          placeholder={'// Escribe tu código aquí\n'}
-                          className="min-w-0 flex-1 resize-none overflow-auto bg-transparent px-4 py-4 font-mono text-[13px] leading-6 text-slate-200 outline-none placeholder:text-slate-700 sm:px-5"
-                        />
+                        <div className="relative min-w-0 flex-1 overflow-hidden">
+                          <pre
+                            ref={editorHighlightRef}
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-0 m-0 overflow-hidden whitespace-pre px-4 py-4 font-mono text-[13px] leading-6 sm:px-5"
+                          ><code>{highlightedTokens.map((token, index) => <span key={`${index}-${token.value}`} className={token.color}>{token.value}</span>)}</code></pre>
+                          <textarea
+                            aria-label={`Contenido del archivo ${editorExtension.toUpperCase()}`}
+                            spellCheck={false}
+                            autoCapitalize="off"
+                            autoComplete="off"
+                            value={currentManualFile.contenido}
+                            onChange={e => setCurrentManualFile({ ...currentManualFile, contenido: e.target.value })}
+                            onKeyDown={handleEditorKeyDown}
+                            onScroll={e => {
+                              if (editorGutterRef.current) editorGutterRef.current.scrollTop = e.currentTarget.scrollTop;
+                              if (editorHighlightRef.current) {
+                                editorHighlightRef.current.scrollTop = e.currentTarget.scrollTop;
+                                editorHighlightRef.current.scrollLeft = e.currentTarget.scrollLeft;
+                              }
+                            }}
+                            placeholder={editorExtension === 'html' ? '<main></main>' : editorExtension === 'css' ? '.container {\n  display: flex;\n}' : '// Escribe tu código aquí'}
+                            className="absolute inset-0 h-full w-full resize-none overflow-auto whitespace-pre bg-transparent px-4 py-4 font-mono text-[13px] leading-6 text-transparent caret-slate-100 outline-none selection:bg-blue-500/30 placeholder:text-slate-700 sm:px-5"
+                          />
+                        </div>
                       </div>
 
                       <div className="flex flex-col gap-3 border-t border-white/10 bg-[#111827] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-                        <span className="text-[11px] font-medium text-slate-500">{editorLineCount} {editorLineCount === 1 ? 'línea' : 'líneas'} · {currentManualFile.contenido.length} caracteres</span>
+                        <span className="text-[11px] font-medium text-slate-500">{editorLineCount} {editorLineCount === 1 ? 'línea' : 'líneas'} · {currentManualFile.contenido.length} caracteres · {editorExtension.toUpperCase()} · .tsx .ts .js .html .css</span>
                         <button
                           type="button"
                           onClick={handleAddManualFile}
