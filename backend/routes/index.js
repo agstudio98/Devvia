@@ -10,6 +10,8 @@ const orderRoutes = require('./orderRoutes');
 const supportRoutes = require('./supportRoutes');
 const commentRoutes = require('./commentRoutes');
 const jobRoutes = require('./jobRoutes');
+const chatRoutes = require('./chatRoutes');
+const notificationRoutes = require('./notificationRoutes');
 
 /**
  * ENRUTADOR CENTRAL DE LA API (v1)
@@ -27,5 +29,7 @@ router.use('/orders', orderRoutes);
 router.use('/support', supportRoutes);
 router.use('/comments', commentRoutes);
 router.use('/jobs', jobRoutes);
+router.use('/chat', chatRoutes);
+router.use('/notifications', notificationRoutes);
 
 module.exports = router;

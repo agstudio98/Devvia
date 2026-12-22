@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Filter } from './Portal/Filter';
 import { PortalMain } from './Portal/Main';
-import { Search, Sparkles, Filter as FilterIcon, X, ChevronLeft, ChevronRight, MoreHorizontal } from 'lucide-react';
+import { Search, Filter as FilterIcon, X, ChevronLeft, ChevronRight, MoreHorizontal } from 'lucide-react';
 import { useTranslation, Trans } from 'react-i18next';
 import { jobService } from '../services/appServices';
 import { useAuth } from '../context/AuthContext';
@@ -136,9 +136,6 @@ export const Portal: React.FC = () => {
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 transition-colors duration-300">
       <div className="bg-white dark:bg-white/5 border-b border-slate-200 dark:border-white/10 pt-32 pb-16 px-6 relative overflow-hidden">
         <div className="max-w-7xl mx-auto relative z-10 text-center">
-          <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-blue-500/10 border border-blue-500/20 text-blue-600 dark:text-blue-400 text-xs font-black uppercase tracking-widest mb-8">
-            <Sparkles size={14} /> VIP Talento
-          </div>
           <h1 className="font-headings text-5xl md:text-7xl font-black mb-6 text-slate-900 dark:text-white">
             {t('PORTAL.HEADER.TITLE')}
           </h1>

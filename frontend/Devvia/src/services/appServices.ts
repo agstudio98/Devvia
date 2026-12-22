@@ -92,3 +92,16 @@ export const jobService = {
   review: (id: string, decision: 'approve' | 'reject', note = '') =>
     apiClient.patch(`/jobs/moderation/${id}`, { decision, note })
 };
+
+export const chatService = {
+  getConversations: () => apiClient.get('/chat'),
+  getConversation: (id: string) => apiClient.get(`/chat/${id}`),
+  accept: (id: string) => apiClient.post(`/chat/${id}/accept`),
+  send: (id: string, text: string) => apiClient.post(`/chat/${id}/messages`, { text })
+};
+
+export const notificationService = {
+  getAll: () => apiClient.get('/notifications'),
+  markRead: (id: string) => apiClient.patch(`/notifications/${id}/read`),
+  markAllRead: () => apiClient.patch('/notifications/read-all')
+};
