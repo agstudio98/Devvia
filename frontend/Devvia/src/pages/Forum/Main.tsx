@@ -71,6 +71,7 @@ export const ForumMain: React.FC<ForumMainProps> = ({ searchQuery }) => {
   const { t } = useTranslation();
   const { isLoggedIn, user } = useAuth();
   const { showAlert, showConfirm } = useDialog();
+  const currentUserId = user?._id ?? user?.id;
 
   // ESTADOS
   const [posts, setPosts] = useState<Post[]>([]);
@@ -256,7 +257,7 @@ export const ForumMain: React.FC<ForumMainProps> = ({ searchQuery }) => {
                 </div>
               </div>
               
-              {isLoggedIn && (user?.id === post.author?._id || user?.id === post.author) && (
+              {isLoggedIn && currentUserId && String(currentUserId) === String(post.author?._id ?? post.author) && (
                 <div className="flex gap-2" onClick={(e) => e.stopPropagation()}>
                   <button 
                     onClick={() => {
@@ -454,7 +455,7 @@ export const ForumMain: React.FC<ForumMainProps> = ({ searchQuery }) => {
                           <p className="text-slate-600 dark:text-white/60 text-sm font-body leading-relaxed">{comment.text}</p>
                         )}
 
-                        {isLoggedIn && (user?.id === comment.user?._id || user?.id === comment.user) && !editingComment && (
+                        {isLoggedIn && currentUserId && String(currentUserId) === String(comment.user?._id ?? comment.user) && !editingComment && (
                           <div className="absolute top-4 right-4 flex gap-2 opacity-0 group-hover/item:opacity-100 transition-opacity">
                             <button 
                               onClick={() => {
