@@ -66,10 +66,13 @@ export const Catalog: React.FC = () => {
   const [uploadedFiles, setUploadedFiles] = useState<File[]>([]);
   const [manualFiles, setManualFiles] = useState<ProjectFile[]>([]);
   const [currentManualFile, setCurrentManualFile] = useState({ nombre: '', contenido: '', ruta: '' });
+  const [activeManualIndex, setActiveManualIndex] = useState<number | null>(null);
+  const editorLineCount = currentManualFile.contenido.split(/\r\n|\r|\n/).length;
   
   const [isSaving, setIsSaving] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const editorGutterRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const initCatalog = async () => {
@@ -140,13 +143,46 @@ export const Catalog: React.FC = () => {
   const handleAddManualFile = () => {
     if (!currentManualFile.nombre.trim()) return showAlert(t('CATALOG.MODAL.NEED_NAME'));
     if (!isValidExtension(currentManualFile.nombre)) return showAlert(t('CATALOG.MODAL.INVALID_EXT'));
-    
-    setManualFiles(prev => [...prev, { ...currentManualFile }]);
-    setCurrentManualFile({ nombre: '', contenido: '', ruta: '' });
+
+    if (activeManualIndex !== null) {
+      setManualFiles(prev => prev.map((file, index) => index === activeManualIndex ? { ...currentManualFile } : file));
+    } else {
+      setManualFiles(prev => [...prev, { ...currentManualFile }]);
+      setActiveManualIndex(manualFiles.length);
+    }
   };
 
   const removeManualFile = (index: number) => {
     setManualFiles(prev => prev.filter((_, i) => i !== index));
+    if (activeManualIndex === index) {
+      setActiveManualIndex(null);
+      setCurrentManualFile({ nombre: '', contenido: '', ruta: '' });
+    } else if (activeManualIndex !== null && activeManualIndex > index) {
+      setActiveManualIndex(activeManualIndex - 1);
+    }
+  };
+
+  const openManualFile = (file: ProjectFile, index: number) => {
+    setCurrentManualFile({ ...file });
+    setActiveManualIndex(index);
+  };
+
+  const startManualFile = () => {
+    setCurrentManualFile({ nombre: '', contenido: '', ruta: '' });
+    setActiveManualIndex(null);
+  };
+
+  const handleEditorKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key !== 'Tab') return;
+    e.preventDefault();
+    const textarea = e.currentTarget;
+    const start = textarea.selectionStart;
+    const end = textarea.selectionEnd;
+    const nextContent = `${currentManualFile.contenido.slice(0, start)}  ${currentManualFile.contenido.slice(end)}`;
+    setCurrentManualFile({ ...currentManualFile, contenido: nextContent });
+    requestAnimationFrame(() => {
+      textarea.selectionStart = textarea.selectionEnd = start + 2;
+    });
   };
 
   const handleCreateProject = async () => {
@@ -237,6 +273,7 @@ export const Catalog: React.FC = () => {
     setUploadedFiles([]);
     setManualFiles([]);
     setCurrentManualFile({ nombre: '', contenido: '', ruta: '' });
+    setActiveManualIndex(null);
   };
 
   const handleDownloadZip = async (id: string, name: string) => {
@@ -579,43 +616,71 @@ export const Catalog: React.FC = () => {
                       ))}
 
                       {manualFiles.map((file, i) => (
-                        <div key={`man-${i}`} className="flex items-center justify-between p-5 rounded-2xl bg-white dark:bg-white/5 border border-blue-500/20 group animate-in slide-in-from-right-4">
+                        <div key={`man-${i}`} className={`flex items-center justify-between p-5 rounded-2xl bg-white dark:bg-white/5 border group animate-in slide-in-from-right-4 ${activeManualIndex === i ? 'border-blue-500/60' : 'border-blue-500/20'}`}>
                            <div className="flex items-center gap-4">
                               <Code2 className="text-blue-500" size={24} />
-                              <div>
+                              <button type="button" onClick={() => openManualFile(file, i)} className="text-left">
                                  <p className="text-sm font-black dark:text-white">{file.nombre}</p>
-                                 <p className="text-[10px] font-bold text-slate-400 uppercase">{t('CATALOG.MODAL.FILE_INTERNAL')} — {file.contenido.length} chars</p>
-                              </div>
+                                 <p className="text-[10px] font-bold text-slate-400 uppercase">{t('CATALOG.MODAL.FILE_INTERNAL')} — {file.contenido.split(/\r\n|\r|\n/).length} líneas</p>
+                              </button>
                            </div>
-                           <button onClick={() => removeManualFile(i)} className="p-2 text-slate-400 hover:text-red-500 transition-colors"><Trash2 size={18} /></button>
+                           <button type="button" onClick={() => removeManualFile(i)} className="p-2 text-slate-400 hover:text-red-500 transition-colors"><Trash2 size={18} /></button>
                         </div>
                       ))}
                    </div>
 
-                   <div className="p-8 rounded-[3rem] bg-blue-600/5 border border-blue-500/10 space-y-6 relative overflow-hidden">
-                      <div className="flex items-center justify-between mb-4">
-                         <span className="text-[10px] font-black uppercase text-blue-500/50 tracking-widest flex items-center gap-2"><Save size={12} /> {t('CATALOG.MODAL.MANUAL_TITLE')}</span>
+                   <div className="overflow-hidden rounded-3xl border border-slate-700 bg-[#0b1120] shadow-2xl">
+                      <div className="flex flex-col gap-3 border-b border-white/10 bg-[#111827] p-4 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="flex min-w-0 items-center gap-3">
+                          <div className="flex gap-1.5" aria-hidden="true"><span className="h-2.5 w-2.5 rounded-full bg-rose-400" /><span className="h-2.5 w-2.5 rounded-full bg-amber-300" /><span className="h-2.5 w-2.5 rounded-full bg-emerald-400" /></div>
+                          <span className="truncate text-xs font-bold text-slate-300">{currentManualFile.nombre || 'Nuevo archivo'}</span>
+                        </div>
+                        <button type="button" onClick={startManualFile} className="inline-flex items-center justify-center gap-2 rounded-xl border border-blue-400/20 px-3 py-2 text-xs font-bold text-blue-300 transition hover:bg-blue-400/10"><Plus size={14} /> Nuevo archivo</button>
                       </div>
-                      <input 
-                          type="text" 
-                          placeholder="filename.tsx"
-                          className="w-full bg-white dark:bg-black/30 border border-blue-500/10 rounded-xl px-5 py-4 outline-none text-sm dark:text-white font-mono font-bold"
+
+                      <div className="flex items-center gap-3 border-b border-white/5 px-4 py-3">
+                        <FileCode size={16} className="shrink-0 text-blue-400" />
+                        <input
+                          type="text"
+                          placeholder="src/App.tsx"
+                          aria-label="Nombre del archivo"
+                          className="min-w-0 flex-1 bg-transparent text-sm font-mono font-semibold text-slate-100 outline-none placeholder:text-slate-600"
                           value={currentManualFile.nombre}
-                          onChange={e => setCurrentManualFile({...currentManualFile, nombre: e.target.value})}
-                      />
-                      <textarea 
-                          placeholder="..."
-                          rows={4}
-                          className="w-full bg-white dark:bg-black/30 border border-blue-500/10 rounded-xl px-5 py-4 outline-none text-xs dark:text-blue-100/60 font-mono"
+                          onChange={e => setCurrentManualFile({ ...currentManualFile, nombre: e.target.value })}
+                        />
+                        <span className="hidden rounded-lg bg-white/5 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 sm:inline">{currentManualFile.nombre.split('.').pop() || 'code'}</span>
+                      </div>
+
+                      <div className="flex h-[min(52vh,560px)] min-h-[320px] overflow-hidden bg-[#0b1120]">
+                        <div
+                          ref={editorGutterRef}
+                          aria-hidden="true"
+                          className="w-12 shrink-0 overflow-hidden border-r border-white/5 bg-[#0e1627] py-4 text-right font-mono text-xs leading-6 text-slate-600 sm:w-14"
+                        >
+                          {Array.from({ length: editorLineCount }, (_, index) => <div key={index} className="pr-3">{index + 1}</div>)}
+                        </div>
+                        <textarea
+                          aria-label="Contenido del archivo"
+                          spellCheck={false}
                           value={currentManualFile.contenido}
-                          onChange={e => setCurrentManualFile({...currentManualFile, contenido: e.target.value})}
-                      />
-                      <button 
+                          onChange={e => setCurrentManualFile({ ...currentManualFile, contenido: e.target.value })}
+                          onKeyDown={handleEditorKeyDown}
+                          onScroll={e => { if (editorGutterRef.current) editorGutterRef.current.scrollTop = e.currentTarget.scrollTop; }}
+                          placeholder={'// Escribe tu código aquí\n'}
+                          className="min-w-0 flex-1 resize-none overflow-auto bg-transparent px-4 py-4 font-mono text-[13px] leading-6 text-slate-200 outline-none placeholder:text-slate-700 sm:px-5"
+                        />
+                      </div>
+
+                      <div className="flex flex-col gap-3 border-t border-white/10 bg-[#111827] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                        <span className="text-[11px] font-medium text-slate-500">{editorLineCount} {editorLineCount === 1 ? 'línea' : 'líneas'} · {currentManualFile.contenido.length} caracteres</span>
+                        <button
+                          type="button"
                           onClick={handleAddManualFile}
-                          className="w-full py-4 bg-blue-600 text-white rounded-[1.2rem] font-black text-xs hover:bg-blue-700 transition-all shadow-lg shadow-blue-500/20 active:scale-95"
-                      >
-                          {t('CATALOG.MODAL.ADD_BUFFER').toUpperCase()}
-                      </button>
+                          className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-bold text-white shadow-lg shadow-blue-900/30 transition hover:bg-blue-500 active:scale-[0.98]"
+                        >
+                          <Save size={14} /> {activeManualIndex === null ? 'Agregar al proyecto' : 'Guardar cambios'}
+                        </button>
+                      </div>
                    </div>
                 </div>
               </div>
