@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router-dom';
 import { 
   Folder, FolderOpen, FileCode, Download, Star, ChevronRight,
-  Code2, ArrowLeft, Terminal, Plus, X, Save, Trash2,
+  Code2, ArrowLeft, Terminal, Plus, X, Save, Trash2, Zap,
   Activity, UploadCloud, Pencil
 } from 'lucide-react';
 import { projectService } from '../services/appServices';
@@ -69,6 +69,98 @@ const syntaxTokens = (code: string, extension: string) => {
   }
   if (lastIndex < code.length) tokens.push({ value: code.slice(lastIndex), color: 'text-slate-200' });
   return tokens;
+};
+
+interface QuickCompletion {
+  label: string;
+  insertText: string;
+  detail: string;
+  cursorOffset?: number;
+}
+
+const getQuickCompletions = (code: string, cursor: number, extension: string, semanticSource = ''): { items: QuickCompletion[]; start: number } => {
+  const before = code.slice(0, cursor);
+  const word = before.match(/[\w$-]+$/)?.[0] || '';
+  const start = cursor - word.length;
+  const ext = extension.toLowerCase();
+  const add = (entries: Array<[string, string, string, number?]>) => entries
+    .filter(([label]) => label.toLowerCase().startsWith(word.toLowerCase()))
+    .map(([label, insertText, detail, cursorOffset]) => ({ label, insertText, detail, cursorOffset }));
+  const searchableCode = `${semanticSource}\n${code}`;
+  const declarations = [...searchableCode.matchAll(/\b(?:const|let|var|function|class|interface|type|enum|def|async\s+def)\s+([A-Za-z_$][\w$]*)/g)].map(match => match[1]);
+  declarations.push(...[...searchableCode.matchAll(/\b(?:const|let|var)\s*(?:\{([^}]+)\}|\[([^\]]+)\])/g)].flatMap(match => (match[1] || match[2] || '').split(',').map(part => part.trim().split(/[:\s]/)[0]).filter(Boolean)));
+  declarations.push(...[...searchableCode.matchAll(/\bimport\s+(?:type\s+)?([A-Za-z_$][\w$]*|\{[^}]+\})/g)].flatMap(match => match[1].replace(/[{}]/g, '').split(',').map(part => part.trim().split(/\s+as\s+/).at(-1) || '').filter(Boolean)));
+  if (ext === 'py') declarations.push(...[...searchableCode.matchAll(/^\s*([A-Za-z_]\w*)\s*=|\bfor\s+([A-Za-z_]\w*)\s+in/gm)].flatMap(match => [match[1], match[2]].filter((name): name is string => Boolean(name))));
+  declarations.push(...[...searchableCode.matchAll(/\bfunction\s+[\w$]+\s*\(([^)]*)\)|\(([^)]*)\)\s*=>/g)].flatMap(match => (match[1] || match[2] || '').split(',').map(parameter => parameter.trim().split(/[?:=\s]/)[0]).filter(Boolean)));
+  const identifiers = [...new Set(declarations)].map(name => [name, name, 'Declarado en el proyecto'] as [string, string, string]);
+
+  if (ext === 'html' || ext === 'tsx') {
+    const lastOpen = before.lastIndexOf('<');
+    const tagContext = lastOpen > before.lastIndexOf('>');
+    if (tagContext && /<\/[\w-]*$/.test(before)) {
+      const tags = [...code.matchAll(/<([A-Za-z][\w-]*)\b/g)].map(match => match[1]);
+      const entries = [...new Set(tags.length ? tags : ['div', 'span', 'p', 'section', 'main'])].map(tag => [tag, tag, 'Etiqueta de cierre'] as [string, string, string]);
+      return { items: add(entries), start };
+    }
+    if (/(?:class|className)=["'][^"']*$/.test(before)) {
+      const classes = [...semanticSource.matchAll(/class(?:Name)?=["']([^"']*)/g)].flatMap(match => match[1].split(/\s+/)).filter(Boolean);
+      return { items: add([...new Set(classes)].map(name => [name, name, 'Clase del proyecto'])), start };
+    }
+    if (tagContext && /<[A-Za-z][\w-]*\s+[^>]*$/.test(before)) {
+      const attributes = ['className', 'class', 'id', 'href', 'src', 'alt', 'title', 'type', 'name', 'value', 'onClick', 'aria-label', 'role'];
+      return { items: add(attributes.map(attr => [attr, `${attr}=""`, 'Atributo HTML/JSX', attr.length + 2])), start };
+    }
+    if (tagContext) {
+      const tags = ['div', 'span', 'main', 'header', 'footer', 'nav', 'section', 'article', 'button', 'input', 'form', 'label', 'h1', 'h2', 'p', 'a', 'img', 'ul', 'li', 'table', 'strong', 'small'];
+      const entries = tags.map(tag => [tag, `${tag}></${tag}>`, 'Etiqueta HTML', tag.length + 1] as [string, string, string, number]);
+      return { items: add(entries), start };
+    }
+  }
+  if (ext === 'html') return { items: [], start };
+
+  if (ext === 'css') {
+    const openBrace = before.lastIndexOf('{');
+    const colon = before.lastIndexOf(':');
+    const semicolon = before.lastIndexOf(';');
+    const inDeclarationBlock = openBrace > before.lastIndexOf('}');
+    if (inDeclarationBlock && colon > openBrace && colon > semicolon) {
+      const property = before.slice(openBrace + 1, colon).trim().split(/\s+/).pop()?.toLowerCase() || '';
+      const values: Record<string, string[]> = {
+        display: ['block', 'flex', 'grid', 'inline-flex', 'none'], position: ['relative', 'absolute', 'fixed', 'sticky'],
+        'justify-content': ['center', 'space-between', 'space-around', 'flex-start', 'flex-end'],
+        'align-items': ['center', 'stretch', 'flex-start', 'flex-end'], color: ['#000', '#fff', 'currentColor', 'transparent'],
+        'background-color': ['transparent', '#fff', '#000', 'currentColor'], 'font-weight': ['400', '500', '600', '700', 'bold'],
+        'flex-direction': ['row', 'column', 'row-reverse', 'column-reverse'], overflow: ['hidden', 'auto', 'scroll', 'visible']
+      };
+      return { items: add((values[property] || ['inherit', 'initial', 'unset', 'auto']).map(value => [value, value, `Valor para ${property}`])), start };
+    }
+    if (/[.#][\w-]*$/.test(before)) {
+      const selectorPrefix = before.match(/[.#]([\w-]*)$/)?.[1] || '';
+      const selectorStart = cursor - selectorPrefix.length;
+      const classes = [...semanticSource.matchAll(/class(?:Name)?=["']([^"']*)|\.([A-Za-z_-][\w-]*)/g)].flatMap(match => [...(match[1] || '').split(/\s+/), match[2]].filter((name): name is string => Boolean(name)));
+      const ids = [...semanticSource.matchAll(/\bid=["']([^"']+)/g)].map(match => match[1]);
+      const names = before.match(/[.#][\w-]*$/)?.[0].startsWith('#') ? ids : classes;
+      return { items: [...new Set(names)].filter(name => name.startsWith(selectorPrefix)).map(name => ({ label: name, insertText: name, detail: 'Selector del proyecto' })), start: selectorStart };
+    }
+    const properties = ['display', 'position', 'width', 'height', 'min-width', 'max-width', 'margin', 'padding', 'color', 'background', 'background-color', 'border', 'border-radius', 'font-size', 'font-weight', 'line-height', 'text-align', 'justify-content', 'align-items', 'flex-direction', 'gap', 'grid-template-columns', 'overflow', 'opacity', 'transform', 'transition'];
+    return { items: add(properties.map(property => [property, `${property}: `, 'Propiedad CSS', property.length + 2])), start };
+  }
+
+  const memberContext = before.match(/\b(console|Math|JSON|Array|Object|String)\.([\w]*)$/);
+  if (memberContext) {
+    const members: Record<string, string[]> = {
+      console: ['log', 'error', 'warn', 'info', 'table', 'debug'], Math: ['abs', 'ceil', 'floor', 'max', 'min', 'random', 'round'],
+      JSON: ['parse', 'stringify'], Array: ['from', 'isArray'], Object: ['entries', 'keys', 'values'], String: ['fromCharCode']
+    };
+    const memberWord = memberContext[2];
+    const memberStart = cursor - memberWord.length;
+    return { items: (members[memberContext[1]] || []).filter(name => name.startsWith(memberWord)).map(name => ({ label: name, insertText: name, detail: `${memberContext[1]} member` })), start: memberStart };
+  }
+  const isPython = ext === 'py';
+  const keywords = isPython
+    ? [['def', 'def name():\n    ', 'Definir función', 4], ['class', 'class Name:\n    ', 'Definir clase', 6], ['for', 'for item in items:\n    ', 'Bucle', 4], ['if', 'if condition:\n    ', 'Condicional', 3], ['try', 'try:\n    \nexcept Exception as error:\n    ', 'Captura de errores', 5], ['print', 'print()', 'Salida', 6], ['return', 'return ', 'Retornar valor', 7], ['import', 'import ', 'Importar módulo', 7]] as Array<[string, string, string, number]>
+    : [['const', 'const name = ', 'Constante', 6], ['let', 'let name = ', 'Variable', 4], ['function', 'function name() {\n  \n}', 'Función', 9], ['if', 'if () {\n  \n}', 'Condicional', 4], ['for', 'for (const item of items) {\n  \n}', 'Bucle', 13], ['try', 'try {\n  \n} catch (error) {\n  \n}', 'Captura de errores', 5], ['console.log', 'console.log()', 'Salida de consola', 12], ['return', 'return ', 'Retornar valor', 7], ['async', 'async ', 'Función asíncrona', 6], ['await', 'await ', 'Esperar promesa', 6]] as Array<[string, string, string, number]>;
+  return { items: add([...identifiers, ...keywords]), start };
 };
 
 interface ProjectFile {
@@ -168,6 +260,11 @@ export const Catalog: React.FC = () => {
   const [currentManualFile, setCurrentManualFile] = useState({ nombre: '', contenido: '', ruta: '' });
   const [activeManualIndex, setActiveManualIndex] = useState<number | null>(null);
   const [editorView, setEditorView] = useState<'code' | 'preview' | 'console'>('code');
+  const [quickEditEnabled, setQuickEditEnabled] = useState(false);
+  const [quickCompletions, setQuickCompletions] = useState<QuickCompletion[]>([]);
+  const [quickCompletionStart, setQuickCompletionStart] = useState(0);
+  const [quickSelection, setQuickSelection] = useState(0);
+  const [quickPosition, setQuickPosition] = useState({ left: 18, top: 20 });
   const [consoleOutput, setConsoleOutput] = useState<string[]>([]);
   const [runtimePreviewHtml, setRuntimePreviewHtml] = useState('');
   const [executionNonce, setExecutionNonce] = useState(0);
@@ -179,6 +276,7 @@ export const Catalog: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const editorGutterRef = useRef<HTMLDivElement>(null);
   const editorHighlightRef = useRef<HTMLElement>(null);
+  const editorTextareaRef = useRef<HTMLTextAreaElement>(null);
   const editorExtension = currentManualFile.nombre.split('.').pop()?.toLowerCase() || 'tsx';
   const highlightedTokens = syntaxTokens(currentManualFile.contenido, editorExtension);
   const previewFiles = [...manualFiles];
@@ -280,6 +378,33 @@ export const Catalog: React.FC = () => {
     activeSavedPath !== currentManualFile.nombre.replace(/\\/g, '/') ||
     activeSavedFile.contenido !== currentManualFile.contenido
   );
+
+  const refreshQuickCompletions = (content: string, cursor: number, force = false) => {
+    if (!quickEditEnabled && !force) return;
+    const semanticSource = manualFiles.filter(file => [file.ruta, file.nombre].filter(Boolean).join('/') !== currentManualFile.nombre.replace(/\\/g, '/')).map(file => file.contenido).join('\n');
+    const result = getQuickCompletions(content, cursor, editorExtension, semanticSource);
+    setQuickCompletions(result.items.slice(0, 8));
+    setQuickCompletionStart(result.start);
+    setQuickSelection(0);
+    const textarea = editorTextareaRef.current;
+    if (textarea) {
+      const lines = content.slice(0, cursor).split('\n');
+      const left = Math.min(18 + (lines.at(-1)?.length || 0) * 7.8 - textarea.scrollLeft, Math.max(18, textarea.clientWidth - 330));
+      const top = Math.max(4, 16 + (lines.length - 1) * 24 - textarea.scrollTop + 24);
+      setQuickPosition({ left, top });
+    }
+  };
+
+  const acceptQuickCompletion = (completion = quickCompletions[quickSelection]) => {
+    const textarea = editorTextareaRef.current;
+    if (!completion || !textarea) return;
+    const cursor = textarea.selectionEnd;
+    const nextContent = `${currentManualFile.contenido.slice(0, quickCompletionStart)}${completion.insertText}${currentManualFile.contenido.slice(cursor)}`;
+    const nextCursor = quickCompletionStart + (completion.cursorOffset ?? completion.insertText.length);
+    setCurrentManualFile({ ...currentManualFile, contenido: nextContent });
+    setQuickCompletions([]);
+    requestAnimationFrame(() => { textarea.focus(); textarea.selectionStart = textarea.selectionEnd = nextCursor; });
+  };
 
   useEffect(() => {
     const initCatalog = async () => {
@@ -441,9 +566,57 @@ export const Catalog: React.FC = () => {
   };
 
   const handleEditorKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    const textarea = e.currentTarget;
+    if (quickEditEnabled && (e.ctrlKey || e.metaKey) && e.code === 'Space') {
+      e.preventDefault();
+      refreshQuickCompletions(currentManualFile.contenido, textarea.selectionStart, true);
+      return;
+    }
+    if (quickEditEnabled && e.key === 'Escape') { setQuickCompletions([]); return; }
+    if (quickEditEnabled && quickCompletions.length && e.key === 'ArrowDown') {
+      e.preventDefault();
+      setQuickSelection(index => (index + 1) % quickCompletions.length);
+      return;
+    }
+    if (quickEditEnabled && quickCompletions.length && e.key === 'ArrowUp') {
+      e.preventDefault();
+      setQuickSelection(index => (index - 1 + quickCompletions.length) % quickCompletions.length);
+      return;
+    }
+    if (quickEditEnabled && quickCompletions.length && (e.key === 'Tab' || e.key === 'Enter')) {
+      e.preventDefault();
+      acceptQuickCompletion();
+      return;
+    }
+    if (quickEditEnabled && e.key === '>' && (editorExtension === 'html' || editorExtension === 'tsx')) {
+      const before = currentManualFile.contenido.slice(0, textarea.selectionStart);
+      const tag = before.match(/<([A-Za-z][\w-]*)(?:\s[^>]*)?$/);
+      if (tag && !['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'].includes(tag[1].toLowerCase())) {
+        e.preventDefault();
+        const start = textarea.selectionStart;
+        const insertion = `></${tag[1]}>`;
+        const nextContent = `${currentManualFile.contenido.slice(0, start)}${insertion}${currentManualFile.contenido.slice(textarea.selectionEnd)}`;
+        setCurrentManualFile({ ...currentManualFile, contenido: nextContent });
+        setQuickCompletions([]);
+        requestAnimationFrame(() => { textarea.selectionStart = textarea.selectionEnd = start + 1; });
+        return;
+      }
+    }
+    const pairs: Record<string, string> = { '(': ')', '[': ']', '{': '}', '"': '"', "'": "'", '`': '`' };
+    if (quickEditEnabled && pairs[e.key] && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      const start = textarea.selectionStart;
+      const end = textarea.selectionEnd;
+      const selectedText = currentManualFile.contenido.slice(start, end);
+      const insertion = `${e.key}${selectedText}${pairs[e.key]}`;
+      const nextContent = `${currentManualFile.contenido.slice(0, start)}${insertion}${currentManualFile.contenido.slice(end)}`;
+      setCurrentManualFile({ ...currentManualFile, contenido: nextContent });
+      setQuickCompletions([]);
+      requestAnimationFrame(() => { textarea.selectionStart = start + 1; textarea.selectionEnd = start + 1 + selectedText.length; });
+      return;
+    }
     if (e.key !== 'Tab') return;
     e.preventDefault();
-    const textarea = e.currentTarget;
     const start = textarea.selectionStart;
     const end = textarea.selectionEnd;
     const nextContent = `${currentManualFile.contenido.slice(0, start)}  ${currentManualFile.contenido.slice(end)}`;
@@ -810,6 +983,7 @@ export const Catalog: React.FC = () => {
                       <div className="flex items-center gap-2 border-b border-white/5 px-4 py-2">
                         {(['code', ...(manualFiles.some(file => /\.(html|css|js|ts|tsx)$/i.test(file.nombre)) || /\.(html|css|js|ts|tsx)$/i.test(currentManualFile.nombre) ? ['preview'] : []), ...(editorExtension === 'js' || editorExtension === 'ts' || editorExtension === 'tsx' || editorExtension === 'py' ? ['console'] : [])] as Array<'code' | 'preview' | 'console'>).map(view => <button key={view} type="button" onClick={() => setEditorView(view)} className={`rounded-lg px-3 py-2 text-xs font-bold ${editorView === view ? 'bg-blue-600 text-white' : 'text-slate-400 hover:bg-white/5'}`}>{view === 'code' ? 'Código' : view === 'preview' ? 'Vista real' : 'Consola'}</button>)}
                         {editorView === 'console' && <button type="button" onClick={runCode} className="ml-auto inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white"><Terminal size={14} /> Ejecutar</button>}
+                        <button type="button" aria-pressed={quickEditEnabled} onClick={() => { const enabling = !quickEditEnabled; setQuickEditEnabled(enabling); if (enabling && editorTextareaRef.current) { const textarea = editorTextareaRef.current; refreshQuickCompletions(currentManualFile.contenido, textarea.selectionStart, true); textarea.focus(); } else setQuickCompletions([]); }} className={`ml-auto inline-flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-bold transition ${quickEditEnabled ? 'bg-amber-400/15 text-amber-300 ring-1 ring-amber-400/30' : 'text-slate-400 hover:bg-white/5 hover:text-white'}`}><Zap size={14} /> Edición rápida {quickEditEnabled ? 'ON' : 'OFF'}</button>
                       </div>
                       {editorView === 'code' && <div className="flex items-center gap-3 border-b border-white/5 px-4 py-3">
                         <FileCode size={16} className="shrink-0 text-blue-400" />
@@ -822,7 +996,11 @@ export const Catalog: React.FC = () => {
                         </div>
                         <div className="relative min-w-0 flex-1 overflow-hidden">
                           <pre ref={editorHighlightRef} aria-hidden="true" className="pointer-events-none absolute inset-0 m-0 overflow-hidden whitespace-pre px-4 py-4 font-mono text-[13px] leading-6 sm:px-5"><code>{highlightedTokens.map((token, index) => <span key={`${index}-${token.value}`} className={token.color}>{token.value}</span>)}</code></pre>
-                          <textarea aria-label={`Contenido del archivo ${editorExtension.toUpperCase()}`} spellCheck={false} autoCapitalize="off" autoComplete="off" value={currentManualFile.contenido} onChange={e => setCurrentManualFile({ ...currentManualFile, contenido: e.target.value })} onKeyDown={handleEditorKeyDown} onScroll={e => { if (editorGutterRef.current) editorGutterRef.current.scrollTop = e.currentTarget.scrollTop; if (editorHighlightRef.current) { editorHighlightRef.current.scrollTop = e.currentTarget.scrollTop; editorHighlightRef.current.scrollLeft = e.currentTarget.scrollLeft; } }} placeholder={editorExtension === 'html' ? '<main></main>' : editorExtension === 'css' ? '.container {\n  display: flex;\n}' : '// Escribe tu código aquí'} className="absolute inset-0 h-full w-full resize-none overflow-auto whitespace-pre bg-transparent px-4 py-4 font-mono text-[13px] leading-6 text-transparent caret-slate-100 outline-none selection:bg-blue-500/30 placeholder:text-slate-700 sm:px-5" />
+                          <textarea ref={editorTextareaRef} aria-label={`Contenido del archivo ${editorExtension.toUpperCase()}`} spellCheck={false} autoCapitalize="off" autoComplete="off" value={currentManualFile.contenido} onChange={e => { const content = e.target.value; setCurrentManualFile({ ...currentManualFile, contenido: content }); refreshQuickCompletions(content, e.target.selectionStart); }} onClick={e => refreshQuickCompletions(currentManualFile.contenido, e.currentTarget.selectionStart)} onKeyUp={e => { if (!['ArrowDown', 'ArrowUp', 'Tab', 'Enter', 'Escape'].includes(e.key)) refreshQuickCompletions(currentManualFile.contenido, e.currentTarget.selectionStart); }} onKeyDown={handleEditorKeyDown} onScroll={e => { if (editorGutterRef.current) editorGutterRef.current.scrollTop = e.currentTarget.scrollTop; if (editorHighlightRef.current) { editorHighlightRef.current.scrollTop = e.currentTarget.scrollTop; editorHighlightRef.current.scrollLeft = e.currentTarget.scrollLeft; } if (quickEditEnabled) refreshQuickCompletions(currentManualFile.contenido, e.currentTarget.selectionStart); }} placeholder={editorExtension === 'html' ? '<main></main>' : editorExtension === 'css' ? '.container {\n  display: flex;\n}' : '// Escribe tu código aquí'} className="absolute inset-0 z-10 h-full w-full resize-none overflow-auto whitespace-pre bg-transparent px-4 py-4 font-mono text-[13px] leading-6 text-transparent caret-slate-100 outline-none selection:bg-blue-500/30 placeholder:text-slate-700 sm:px-5" />
+                          {quickEditEnabled && quickCompletions.length > 0 && editorView === 'code' && <div role="listbox" aria-label="Sugerencias de código" className="absolute z-20 max-h-60 w-72 overflow-y-auto rounded-xl border border-slate-700 bg-[#111827] p-1.5 shadow-2xl" style={{ left: quickPosition.left, top: quickPosition.top }}>
+                            {quickCompletions.map((completion, index) => <button key={`${completion.label}-${index}`} type="button" role="option" aria-selected={quickSelection === index} onMouseDown={event => event.preventDefault()} onClick={() => acceptQuickCompletion(completion)} className={`flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left ${quickSelection === index ? 'bg-blue-500/20 text-white' : 'text-slate-300 hover:bg-white/5'}`}><span className="truncate font-mono text-xs">{completion.label}</span><span className="shrink-0 text-[10px] text-slate-500">{completion.detail}</span></button>)}
+                            <div className="px-3 py-1 text-[9px] text-slate-600">↑ ↓ elegir · Tab/Enter completar · Esc cerrar</div>
+                          </div>}
                         </div>
                       </div>}
                       {editorView === 'preview' && <iframe title="Vista real del proyecto" sandbox="allow-scripts" srcDoc={runtimePreviewHtml || previewHtml} className="min-h-[420px] flex-1 bg-white" />}
