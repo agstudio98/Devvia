@@ -228,7 +228,7 @@ export const UserForm: React.FC<UserFormProps> = ({ onLoginSuccess }) => {
         </button>
       </form>
 
-      {!requiresVerification && (
+      {!requiresVerification && import.meta.env.VITE_APK_BUILD !== 'true' && (
         <div className="mt-5 flex justify-center">
           <GoogleOAuthProvider clientId={GOOGLE_CLIENT_ID}>
             <GoogleLogin onSuccess={(response) => handleGoogleSuccess(response.credential)} onError={() => setMessage({ type: 'error', text: 'No se pudo abrir Google.' })} />
