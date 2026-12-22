@@ -19,7 +19,12 @@ const jobSchema = new mongoose.Schema({
     enum: ['Full-time', 'Part-time', 'Contract'], 
     default: 'Full-time' 
   },
-  active: { type: Boolean, default: true }
+  active: { type: Boolean, default: true },
+  status: { type: String, enum: ['pending', 'approved', 'rejected'], default: 'approved', index: true },
+  postedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  reviewedAt: Date,
+  reviewNote: { type: String, trim: true }
 }, { timestamps: true });
 
 module.exports = mongoose.model('Job', jobSchema);

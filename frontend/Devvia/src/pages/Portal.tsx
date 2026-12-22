@@ -4,6 +4,9 @@ import { PortalMain } from './Portal/Main';
 import { Search, Sparkles, Filter as FilterIcon, X, ChevronLeft, ChevronRight, MoreHorizontal } from 'lucide-react';
 import { useTranslation, Trans } from 'react-i18next';
 import { jobService } from '../services/appServices';
+import { useAuth } from '../context/AuthContext';
+import { useDialog } from '../context/DialogContext';
+import { JobSubmissionModal } from './Portal/JobSubmissionModal';
 
 /**
  * PÁGINA DEL PORTAL DE TALENTO (REFACTORIZACIÓN DE PAGINACIÓN)
@@ -13,6 +16,8 @@ import { jobService } from '../services/appServices';
  */
 export const Portal: React.FC = () => {
   const { t } = useTranslation();
+  const { isLoggedIn } = useAuth();
+  const { showAlert } = useDialog();
 
   // ESTADOS
   const [jobs, setJobs] = useState<any[]>([]);
@@ -22,6 +27,7 @@ export const Portal: React.FC = () => {
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [currentPage, setCurrentPage] = useState(1);
   const [isFilterOpen, setIsFilterOpen] = useState(false);
+  const [showJobForm, setShowJobForm] = useState(false);
 
   const jobsPerPage = 6;
 
@@ -143,6 +149,9 @@ export const Portal: React.FC = () => {
       </div>
 
       <div className="max-w-7xl mx-auto px-6 py-12">
+        <div className="mb-8 flex justify-end">
+          <button onClick={() => isLoggedIn ? setShowJobForm(true) : showAlert('Iniciá sesión para publicar un puesto.')} className="rounded-xl bg-blue-600 px-5 py-3 font-bold text-white shadow-lg shadow-blue-500/20 hover:bg-blue-500">Publicar puesto</button>
+        </div>
         <div className="flex flex-col lg:flex-row gap-8">
           <aside className={`lg:w-80 space-y-6 ${isFilterOpen ? 'fixed inset-0 z-[100] bg-white dark:bg-slate-900 p-8 overflow-y-auto' : 'hidden lg:block'}`}>
             <Filter 
@@ -217,6 +226,7 @@ export const Portal: React.FC = () => {
           </main>
         </div>
       </div>
+      {showJobForm && <JobSubmissionModal onClose={() => setShowJobForm(false)} onSubmitted={() => { setShowJobForm(false); showAlert('El puesto se envió y aparecerá cuando el administrador lo apruebe.', 'Enviado para revisión'); }} />}
     </div>
   );
 };
