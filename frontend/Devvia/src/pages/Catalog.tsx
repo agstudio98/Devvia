@@ -76,7 +76,72 @@ interface QuickCompletion {
   insertText: string;
   detail: string;
   cursorOffset?: number;
+  replaceStart?: number;
+  replaceEnd?: number;
 }
+
+let htmlServicePromise: Promise<ReturnType<typeof import('vscode-html-languageservice').getLanguageService>> | undefined;
+let cssServicePromise: Promise<ReturnType<typeof import('vscode-css-languageservice').getCSSLanguageService>> | undefined;
+const LEGACY_HTML_TAGS = ['acronym', 'applet', 'basefont', 'bgsound', 'big', 'blink', 'center', 'comment', 'command', 'content', 'dir', 'element', 'font', 'frame', 'frameset', 'image', 'isindex', 'keygen', 'layer', 'ilayer', 'listing', 'marquee', 'menuitem', 'multicol', 'nextid', 'nobr', 'noembed', 'noframes', 'param', 'plaintext', 'rb', 'rtc', 'shadow', 'spacer', 'strike', 'tt', 'xmp'];
+const SVG_TAGS = ['a', 'altGlyph', 'altGlyphDef', 'altGlyphItem', 'animate', 'animateMotion', 'animateTransform', 'circle', 'clipPath', 'color-profile', 'cursor', 'defs', 'desc', 'discard', 'ellipse', 'feBlend', 'feColorMatrix', 'feComponentTransfer', 'feComposite', 'feConvolveMatrix', 'feDiffuseLighting', 'feDisplacementMap', 'feDistantLight', 'feDropShadow', 'feFlood', 'feFuncA', 'feFuncB', 'feFuncG', 'feFuncR', 'feGaussianBlur', 'feImage', 'feMerge', 'feMergeNode', 'feMorphology', 'feOffset', 'fePointLight', 'feSpecularLighting', 'feSpotLight', 'feTile', 'feTurbulence', 'filter', 'font', 'font-face', 'font-face-format', 'font-face-name', 'font-face-src', 'font-face-uri', 'foreignObject', 'g', 'glyph', 'glyphRef', 'hkern', 'image', 'line', 'linearGradient', 'marker', 'mask', 'metadata', 'missing-glyph', 'mpath', 'path', 'pattern', 'polygon', 'polyline', 'radialGradient', 'rect', 'set', 'stop', 'switch', 'symbol', 'text', 'textPath', 'tref', 'tspan', 'use', 'view', 'vkern'];
+const MATHML_TAGS = ['annotation', 'annotation-xml', 'maction', 'maligngroup', 'malignmark', 'math', 'menclose', 'merror', 'mfenced', 'mfrac', 'mfenced', 'mglyph', 'mi', 'mlabeledtr', 'mlongdiv', 'mmultiscripts', 'mn', 'mo', 'mover', 'mpadded', 'mphantom', 'mprescripts', 'mroot', 'mrow', 'ms', 'mscarries', 'mscarry', 'msgroup', 'msline', 'mspace', 'msqrt', 'msrow', 'mstack', 'mstyle', 'msub', 'msubsup', 'msup', 'mtable', 'mtd', 'mtext', 'mtr', 'munder', 'munderover', 'none', 'semantics'];
+
+const getWebLanguageCompletions = async (code: string, cursor: number, extension: string, semanticSource = ''): Promise<QuickCompletion[]> => {
+  const { TextDocument } = await import('vscode-languageserver-textdocument');
+  let items: Array<{ label: string; detail?: string; insertText?: string; filterText?: string; textEdit?: { newText: string; range?: { start: { line: number; character: number }; end: { line: number; character: number } }; insert?: { start: { line: number; character: number }; end: { line: number; character: number } }; replace?: { start: { line: number; character: number }; end: { line: number; character: number } } }; insertTextFormat?: number }> = [];
+  let document: ReturnType<typeof TextDocument.create>;
+  if (extension === 'html') {
+    const { getLanguageService } = await import('vscode-html-languageservice');
+    htmlServicePromise ??= Promise.resolve(getLanguageService());
+    const service = await htmlServicePromise;
+    document = TextDocument.create('file:///devvia/index.html', 'html', 1, code);
+    const htmlDocument = service.parseHTMLDocument(document);
+    items = service.doComplete(document, document.positionAt(cursor), htmlDocument).items;
+  } else {
+    const { getCSSLanguageService } = await import('vscode-css-languageservice');
+    cssServicePromise ??= Promise.resolve(getCSSLanguageService());
+    const service = await cssServicePromise;
+    document = TextDocument.create('file:///devvia/styles.css', 'css', 1, code);
+    const stylesheet = service.parseStylesheet(document);
+    items = service.doComplete(document, document.positionAt(cursor), stylesheet).items;
+  }
+  const before = code.slice(0, cursor);
+  const tagContext = extension === 'html' && before.lastIndexOf('<') > before.lastIndexOf('>');
+  const tagNameContext = tagContext && /<\/?[\w-]*$/.test(before);
+  const prefix = tagNameContext ? (before.match(/<\/?([\w-]*)$/)?.[1] || '') : (before.match(/[\w$-]+$/)?.[0] || '');
+  const sourceTags = [...`${semanticSource}\n${code}`.matchAll(/<([a-z][\w]*-[a-z][\w-]*)\b/gi)].map(match => match[1]);
+  if (tagNameContext) {
+    const knownTags = new Set(items.map(item => item.label.toLowerCase()));
+    for (const tag of [...LEGACY_HTML_TAGS, ...SVG_TAGS, ...MATHML_TAGS, ...sourceTags]) {
+      if (!knownTags.has(tag.toLowerCase()) && tag.toLowerCase().startsWith(prefix.toLowerCase())) {
+        const detail = LEGACY_HTML_TAGS.includes(tag) ? 'Etiqueta HTML histórica' : SVG_TAGS.includes(tag) ? 'Elemento SVG' : MATHML_TAGS.includes(tag) ? 'Elemento MathML' : 'Web component del proyecto';
+        items.push({ label: tag, detail, insertText: tag });
+        knownTags.add(tag.toLowerCase());
+      }
+    }
+  }
+  return items.filter(item => (item.filterText || item.label).toLowerCase().startsWith(prefix.toLowerCase())).map(item => {
+    let replaceStart = cursor - (code.slice(0, cursor).match(/[\w-]+$/)?.[0].length || 0);
+    let replaceEnd = cursor;
+    const edit = item.textEdit;
+    if (edit) {
+      const range = 'range' in edit ? edit.range : edit.replace;
+      if (range) { replaceStart = document.offsetAt(range.start); replaceEnd = document.offsetAt(range.end); }
+    }
+    const rawText = edit?.newText || item.insertText || item.label;
+    let cursorOffset = rawText.length;
+    let text = '';
+    for (let index = 0; index < rawText.length;) {
+      const token = rawText.slice(index).match(/^\$\{(\d+):([^}]*)\}|^\$\{(\d+)\|([^|]*)\|\}|^\$(\d+)/);
+      if (!token) { text += rawText[index++]; continue; }
+      const tabIndex = Number(token[1] || token[3] || token[5]);
+      if (tabIndex === 0) cursorOffset = text.length;
+      text += token[2] || token[4]?.split(',')[0] || '';
+      index += token[0].length;
+    }
+    return { label: item.label, insertText: text, detail: item.detail || (extension === 'html' ? 'HTML / SVG' : 'CSS'), cursorOffset, replaceStart, replaceEnd };
+  });
+};
 
 const getQuickCompletions = (code: string, cursor: number, extension: string, semanticSource = ''): { items: QuickCompletion[]; start: number } => {
   const before = code.slice(0, cursor);
@@ -277,6 +342,7 @@ export const Catalog: React.FC = () => {
   const editorGutterRef = useRef<HTMLDivElement>(null);
   const editorHighlightRef = useRef<HTMLElement>(null);
   const editorTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const completionRequestRef = useRef(0);
   const editorExtension = currentManualFile.nombre.split('.').pop()?.toLowerCase() || 'tsx';
   const highlightedTokens = syntaxTokens(currentManualFile.contenido, editorExtension);
   const previewFiles = [...manualFiles];
@@ -381,11 +447,31 @@ export const Catalog: React.FC = () => {
 
   const refreshQuickCompletions = (content: string, cursor: number, force = false) => {
     if (!quickEditEnabled && !force) return;
+    const request = ++completionRequestRef.current;
+    const shouldShow = quickEditEnabled || force;
     const semanticSource = manualFiles.filter(file => [file.ruta, file.nombre].filter(Boolean).join('/') !== currentManualFile.nombre.replace(/\\/g, '/')).map(file => file.contenido).join('\n');
-    const result = getQuickCompletions(content, cursor, editorExtension, semanticSource);
-    setQuickCompletions(result.items.slice(0, 8));
-    setQuickCompletionStart(result.start);
-    setQuickSelection(0);
+    const applyResult = (items: QuickCompletion[], start: number, limit = true) => {
+      if (request !== completionRequestRef.current || !shouldShow) return;
+      setQuickCompletions(limit ? items.slice(0, 8) : items);
+      setQuickCompletionStart(start);
+      setQuickSelection(0);
+    };
+    if (editorExtension === 'html' || editorExtension === 'css') {
+      void getWebLanguageCompletions(content, cursor, editorExtension)
+        .then(items => {
+          const fallbackResult = getQuickCompletions(content, cursor, editorExtension, semanticSource);
+          const fallback = fallbackResult.items;
+          const labels = new Set(items.map(item => item.label.toLowerCase()));
+          applyResult([...items, ...fallback.filter(item => !labels.has(item.label.toLowerCase()))], items[0]?.replaceStart ?? fallbackResult.start, false);
+        })
+        .catch(() => {
+          const result = getQuickCompletions(content, cursor, editorExtension, semanticSource);
+          applyResult(result.items, result.start);
+        });
+    } else {
+      const result = getQuickCompletions(content, cursor, editorExtension, semanticSource);
+      applyResult(result.items, result.start);
+    }
     const textarea = editorTextareaRef.current;
     if (textarea) {
       const lines = content.slice(0, cursor).split('\n');
@@ -399,12 +485,19 @@ export const Catalog: React.FC = () => {
     const textarea = editorTextareaRef.current;
     if (!completion || !textarea) return;
     const cursor = textarea.selectionEnd;
-    const nextContent = `${currentManualFile.contenido.slice(0, quickCompletionStart)}${completion.insertText}${currentManualFile.contenido.slice(cursor)}`;
-    const nextCursor = quickCompletionStart + (completion.cursorOffset ?? completion.insertText.length);
+    const replaceStart = completion.replaceStart ?? quickCompletionStart;
+    const replaceEnd = completion.replaceEnd ?? cursor;
+    const nextContent = `${currentManualFile.contenido.slice(0, replaceStart)}${completion.insertText}${currentManualFile.contenido.slice(replaceEnd)}`;
+    const nextCursor = replaceStart + (completion.cursorOffset ?? completion.insertText.length);
     setCurrentManualFile({ ...currentManualFile, contenido: nextContent });
     setQuickCompletions([]);
     requestAnimationFrame(() => { textarea.focus(); textarea.selectionStart = textarea.selectionEnd = nextCursor; });
   };
+
+  useEffect(() => {
+    completionRequestRef.current += 1;
+    setQuickCompletions([]);
+  }, [editorExtension, currentManualFile.nombre]);
 
   useEffect(() => {
     const initCatalog = async () => {
@@ -572,7 +665,7 @@ export const Catalog: React.FC = () => {
       refreshQuickCompletions(currentManualFile.contenido, textarea.selectionStart, true);
       return;
     }
-    if (quickEditEnabled && e.key === 'Escape') { setQuickCompletions([]); return; }
+    if (quickEditEnabled && e.key === 'Escape') { completionRequestRef.current += 1; setQuickCompletions([]); return; }
     if (quickEditEnabled && quickCompletions.length && e.key === 'ArrowDown') {
       e.preventDefault();
       setQuickSelection(index => (index + 1) % quickCompletions.length);
@@ -983,7 +1076,7 @@ export const Catalog: React.FC = () => {
                       <div className="flex items-center gap-2 border-b border-white/5 px-4 py-2">
                         {(['code', ...(manualFiles.some(file => /\.(html|css|js|ts|tsx)$/i.test(file.nombre)) || /\.(html|css|js|ts|tsx)$/i.test(currentManualFile.nombre) ? ['preview'] : []), ...(editorExtension === 'js' || editorExtension === 'ts' || editorExtension === 'tsx' || editorExtension === 'py' ? ['console'] : [])] as Array<'code' | 'preview' | 'console'>).map(view => <button key={view} type="button" onClick={() => setEditorView(view)} className={`rounded-lg px-3 py-2 text-xs font-bold ${editorView === view ? 'bg-blue-600 text-white' : 'text-slate-400 hover:bg-white/5'}`}>{view === 'code' ? 'Código' : view === 'preview' ? 'Vista real' : 'Consola'}</button>)}
                         {editorView === 'console' && <button type="button" onClick={runCode} className="ml-auto inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white"><Terminal size={14} /> Ejecutar</button>}
-                        <button type="button" aria-pressed={quickEditEnabled} onClick={() => { const enabling = !quickEditEnabled; setQuickEditEnabled(enabling); if (enabling && editorTextareaRef.current) { const textarea = editorTextareaRef.current; refreshQuickCompletions(currentManualFile.contenido, textarea.selectionStart, true); textarea.focus(); } else setQuickCompletions([]); }} className={`ml-auto inline-flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-bold transition ${quickEditEnabled ? 'bg-amber-400/15 text-amber-300 ring-1 ring-amber-400/30' : 'text-slate-400 hover:bg-white/5 hover:text-white'}`}><Zap size={14} /> Edición rápida {quickEditEnabled ? 'ON' : 'OFF'}</button>
+                        <button type="button" aria-pressed={quickEditEnabled} onClick={() => { const enabling = !quickEditEnabled; setQuickEditEnabled(enabling); if (enabling && editorTextareaRef.current) { const textarea = editorTextareaRef.current; refreshQuickCompletions(currentManualFile.contenido, textarea.selectionStart, true); textarea.focus(); } else { completionRequestRef.current += 1; setQuickCompletions([]); } }} className={`ml-auto inline-flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-bold transition ${quickEditEnabled ? 'bg-amber-400/15 text-amber-300 ring-1 ring-amber-400/30' : 'text-slate-400 hover:bg-white/5 hover:text-white'}`}><Zap size={14} /> Edición rápida {quickEditEnabled ? 'ON' : 'OFF'}</button>
                       </div>
                       {editorView === 'code' && <div className="flex items-center gap-3 border-b border-white/5 px-4 py-3">
                         <FileCode size={16} className="shrink-0 text-blue-400" />
