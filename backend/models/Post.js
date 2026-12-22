@@ -7,6 +7,7 @@ const postSchema = new mongoose.Schema({
   authorName: { type: String }, // For quick access
   tags: [{ type: String }],
   likes: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
+  views: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
   ratings: [{
     user: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     stars: { type: Number, min: 1, max: 5 }

@@ -20,7 +20,7 @@ const getPosts = catchAsync(async (req, res) => {
  * Obtiene los detalles de una publicación específica junto con sus comentarios.
  */
 const getPostDetails = catchAsync(async (req, res) => {
-  const result = await forumService.getPostDetails(req.params.id);
+  const result = await forumService.getPostDetails(req.params.id, req.user?.id);
   responseHandler.success(res, result);
 });
 

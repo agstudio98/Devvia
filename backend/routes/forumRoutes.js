@@ -11,7 +11,7 @@ const {
   deleteComment,
   ratePost 
 } = require('../controllers/forumController');
-const { protect } = require('../middleware/auth');
+const { protect, optionalAuth } = require('../middleware/auth');
 
 /**
  * RUTAS DEL FORO (COMUNIDAD)
@@ -34,7 +34,7 @@ router.get('/', getPosts);
  * @desc    Obtiene los detalles completos de un post específico por su ID.
  * @access  Público
  */
-router.get('/:id', getPostDetails);
+router.get('/:id', optionalAuth, getPostDetails);
 
 
 // --- RUTAS PRIVADAS (Requieren Token JWT) ---

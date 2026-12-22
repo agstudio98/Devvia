@@ -11,6 +11,7 @@ import {
   X, 
   MessageCircle,
   Clock,
+  Eye,
   User as UserIcon,
   Tag,
   AlertCircle,
@@ -37,6 +38,7 @@ interface Post {
   };
   authorName?: string;
   tags: string[];
+  views?: string[];
   averageRating: number;
   createdAt: string;
   updatedAt: string;
@@ -77,7 +79,7 @@ export const ForumMain: React.FC<ForumMainProps> = ({ searchQuery }) => {
   const [comments, setComments] = useState<Comment[]>([]);
   const [showPostModal, setShowPostModal] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
-  const [postForm, setPostForm] = useState({ title: '', content: '', tags: '' });
+  const [postForm, setPostForm] = useState({ title: '', content: '' });
   const [newComment, setNewComment] = useState('');
   const [editingComment, setEditingComment] = useState<string | null>(null);
   const [commentText, setCommentText] = useState('');
@@ -103,6 +105,7 @@ export const ForumMain: React.FC<ForumMainProps> = ({ searchQuery }) => {
     try {
       const data = await forumService.getPostDetails(postId);
       setSelectedPost(data.post);
+      setPosts(current => current.map(post => post._id === postId ? data.post : post));
       setComments(data.comments);
     } catch (err) {
       console.error("Error al cargar detalles del post:", err);
@@ -118,7 +121,6 @@ export const ForumMain: React.FC<ForumMainProps> = ({ searchQuery }) => {
       const payload = {
         title: postForm.title,
         content: postForm.content,
-        tags: postForm.tags.split(',').map(tag => tag.trim()).filter(t => t),
         authorName: user?.nombre
       };
 
@@ -127,12 +129,11 @@ export const ForumMain: React.FC<ForumMainProps> = ({ searchQuery }) => {
         showAlert(t('FORUM.NOTIFICATIONS.POST_UPDATED') || 'Post actualizado');
       } else {
         await forumService.createPost(payload);
-        showAlert(t('FORUM.NOTIFICATIONS.POST_CREATED') || 'Post creado');
       }
 
       setShowPostModal(false);
       setIsEditing(false);
-      setPostForm({ title: '', content: '', tags: '' });
+      setPostForm({ title: '', content: '' });
       fetchPosts();
     } catch (err) {
       console.error("Error al guardar post:", err);
@@ -220,7 +221,7 @@ export const ForumMain: React.FC<ForumMainProps> = ({ searchQuery }) => {
         <button 
           onClick={() => {
             setIsEditing(false);
-            setPostForm({ title: '', content: '', tags: '' });
+            setPostForm({ title: '', content: '' });
             setShowPostModal(true);
           }}
           className="w-full py-4 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white rounded-2xl font-bold transition-all shadow-lg shadow-blue-500/20 flex items-center justify-center gap-2 group active:scale-[0.98]"
@@ -260,7 +261,7 @@ export const ForumMain: React.FC<ForumMainProps> = ({ searchQuery }) => {
                   <button 
                     onClick={() => {
                       setSelectedPost(post);
-                      setPostForm({ title: post.title, content: post.content, tags: post.tags.join(', ') });
+                      setPostForm({ title: post.title, content: post.content });
                       setIsEditing(true);
                       setShowPostModal(true);
                     }}
@@ -296,6 +297,7 @@ export const ForumMain: React.FC<ForumMainProps> = ({ searchQuery }) => {
               </div>
               <div className="flex items-center gap-4 text-slate-400 text-xs font-bold">
                 <span className="flex items-center gap-1"><Star size={14} className="text-yellow-500" /> {post.averageRating?.toFixed(1) || '0.0'}</span>
+                <span className="flex items-center gap-1"><Eye size={14} /> {post.views?.length ?? 0}</span>
                 <span className="flex items-center gap-1"><MessageSquare size={14} /> {t('FORUM.STATS.COMMENTS') || 'Comentarios'}</span>
               </div>
             </div>
@@ -340,16 +342,7 @@ export const ForumMain: React.FC<ForumMainProps> = ({ searchQuery }) => {
                     required
                   />
                 </div>
-                <div>
-                  <label className="block text-xs font-black uppercase tracking-widest text-slate-400 mb-2">{t('FORUM.LABELS.TAGS') || 'Etiquetas'}</label>
-                  <input 
-                    type="text" 
-                    value={postForm.tags}
-                    onChange={(e) => setPostForm({...postForm, tags: e.target.value})}
-                    placeholder="React, TypeScript, UI/UX (separados por coma)"
-                    className="w-full px-6 py-4 rounded-2xl bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 outline-none focus:border-blue-500 transition-all dark:text-white"
-                  />
-                </div>
+                <p className="text-xs text-slate-400">Las etiquetas se asignan automáticamente según el tema y el flujo de la publicación.</p>
                 <div className="flex gap-4 pt-4">
                   <button type="submit" className="flex-1 py-4 bg-blue-600 hover:bg-blue-700 text-white rounded-2xl font-bold shadow-lg shadow-blue-500/20 active:scale-95 transition-all">
                     {isEditing ? t('FORUM.BUTTONS.UPDATE') || 'Actualizar' : t('FORUM.BUTTONS.PUBLISH') || 'Publicar'}
@@ -379,7 +372,7 @@ export const ForumMain: React.FC<ForumMainProps> = ({ searchQuery }) => {
                 <div>
                   <h2 className="text-2xl font-headings font-bold text-slate-900 dark:text-white">{selectedPost.title}</h2>
                   <p className="text-xs text-slate-400 font-bold uppercase tracking-wider">
-                    {t('FORUM.UI.BY') || 'Por'} <span className="text-blue-500">{selectedPost.author?.nombre || selectedPost.authorName}</span> • {new Date(selectedPost.createdAt).toLocaleString()}
+                    {t('FORUM.UI.BY') || 'Por'} <span className="text-blue-500">{selectedPost.author?.nombre || selectedPost.authorName}</span> • {new Date(selectedPost.createdAt).toLocaleString()} • <Eye size={12} className="inline" /> {selectedPost.views?.length ?? 0}
                   </p>
                 </div>
               </div>

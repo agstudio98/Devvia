@@ -1,6 +1,24 @@
 const Post = require('../models/Post');
 const Comment = require('../models/Comment');
 
+const tagRules = [
+  { tag: 'Flujo de usuarios', terms: ['flujo', 'usuario', 'recorrido', 'onboarding', 'registro', 'login', 'navegacion', 'navegación'] },
+  { tag: 'Visualizaciones', terms: ['visualizacion', 'visualización', 'visualizaciones', 'dashboard', 'grafico', 'gráfico', 'chart', 'datos', 'metricas', 'métricas'] },
+  { tag: 'Interfaz', terms: ['interfaz', 'ui', 'ux', 'diseño', 'diseno', 'accesibilidad', 'responsive'] },
+  { tag: 'Rendimiento', terms: ['rendimiento', 'performance', 'velocidad', 'optimizar', 'carga'] },
+  { tag: 'Frontend', terms: ['frontend', 'react', 'typescript', 'css', 'javascript'] },
+  { tag: 'Backend', terms: ['backend', 'api', 'servidor', 'base de datos', 'mongodb', 'autenticacion', 'autenticación'] },
+  { tag: 'Comunidad', terms: ['comunidad', 'ayuda', 'feedback', 'experiencia', 'compartir'] }
+];
+
+const inferTags = ({ title = '', content = '' }) => {
+  const text = `${title} ${content}`.toLocaleLowerCase('es');
+  const tags = tagRules
+    .filter(({ terms }) => terms.some(term => text.includes(term)))
+    .map(({ tag }) => tag);
+  return tags.length ? tags : ['Flujo de usuarios'];
+};
+
 /**
  * SERVICIO DE FORO (REFINADO)
  * 
@@ -13,19 +31,27 @@ const getAllPosts = async () => {
   return posts || [];
 };
 
-const getPostDetails = async (postId) => {
+const getPostDetails = async (postId, userId) => {
   const post = await Post.findById(postId).populate('author', 'nombre avatar');
   if (!post) {
     throw new Error('Post not found');
   }
   
+  if (userId && !post.views.some(viewerId => viewerId.toString() === userId.toString())) {
+    post.views.push(userId);
+    await post.save();
+  }
+
   const comments = await Comment.find({ post: postId }).sort({ createdAt: 1 }).populate('user', 'nombre avatar');
   return { post, comments: comments || [] };
 };
 
 const createPost = async (userId, postData) => {
   const post = await Post.create({
-    ...postData,
+    title: postData.title,
+    content: postData.content,
+    tags: inferTags(postData),
+    authorName: postData.authorName,
     author: userId
   });
   return post;
@@ -43,7 +69,11 @@ const updatePost = async (userId, postId, postData) => {
     throw error;
   }
 
-  const updatedPost = await Post.findByIdAndUpdate(postId, postData, {
+  const updatedPost = await Post.findByIdAndUpdate(postId, {
+    title: postData.title,
+    content: postData.content,
+    tags: inferTags(postData),
+  }, {
     new: true,
     runValidators: true
   });

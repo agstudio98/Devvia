@@ -1,5 +1,17 @@
 const jwt = require('jsonwebtoken');
 
+const optionalAuth = (req, res, next) => {
+  const authorization = req.headers.authorization;
+  if (!authorization || !authorization.startsWith('Bearer ')) return next();
+
+  try {
+    req.user = jwt.verify(authorization.split(' ')[1], process.env.JWT_SECRET || 'secret');
+  } catch (error) {
+    // Public routes remain available when a stale/invalid token is present.
+  }
+  return next();
+};
+
 const protect = (req, res, next) => {
   let token;
 
@@ -20,4 +32,4 @@ const protect = (req, res, next) => {
   }
 };
 
-module.exports = { protect };
+module.exports = { protect, optionalAuth };
