@@ -81,6 +81,8 @@ export const ForumMain: React.FC<ForumMainProps> = ({ searchQuery }) => {
   const [showPostModal, setShowPostModal] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [postForm, setPostForm] = useState({ title: '', content: '' });
+  const postContentLength = postForm.content.trim().length;
+  const isPostContentValid = postContentLength >= 50 && postContentLength <= 150;
   const [newComment, setNewComment] = useState('');
   const [editingComment, setEditingComment] = useState<string | null>(null);
   const [commentText, setCommentText] = useState('');
@@ -116,7 +118,10 @@ export const ForumMain: React.FC<ForumMainProps> = ({ searchQuery }) => {
   // MANEJO DE POSTS
   const handleCreateOrUpdatePost = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!postForm.title || !postForm.content) return;
+    if (!postForm.title.trim() || !isPostContentValid) {
+      showAlert('El contenido debe tener entre 50 y 150 caracteres.');
+      return;
+    }
 
     try {
       const payload = {
@@ -336,16 +341,24 @@ export const ForumMain: React.FC<ForumMainProps> = ({ searchQuery }) => {
                   <label className="block text-xs font-black uppercase tracking-widest text-slate-400 mb-2">{t('FORUM.LABELS.CONTENT') || 'Contenido'}</label>
                   <textarea 
                     rows={6}
+                    minLength={50}
+                    maxLength={150}
                     value={postForm.content}
                     onChange={(e) => setPostForm({...postForm, content: e.target.value})}
                     placeholder="¿Qué quieres compartir con la comunidad?"
                     className="w-full px-6 py-4 rounded-2xl bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 outline-none focus:border-blue-500 transition-all dark:text-white font-medium resize-none"
                     required
                   />
+                  <div className="mt-2 flex justify-between text-xs">
+                    <span className={isPostContentValid ? 'text-emerald-500' : 'text-slate-400'}>
+                      {postContentLength < 50 ? `Faltan ${50 - postContentLength} caracteres` : postContentLength > 150 ? 'Supera el máximo permitido' : 'Contenido válido'}
+                    </span>
+                    <span className={isPostContentValid ? 'text-slate-400' : 'text-amber-500'}>{postContentLength}/150</span>
+                  </div>
                 </div>
                 <p className="text-xs text-slate-400">Las etiquetas se asignan automáticamente según el tema y el flujo de la publicación.</p>
                 <div className="flex gap-4 pt-4">
-                  <button type="submit" className="flex-1 py-4 bg-blue-600 hover:bg-blue-700 text-white rounded-2xl font-bold shadow-lg shadow-blue-500/20 active:scale-95 transition-all">
+                  <button type="submit" disabled={!postForm.title.trim() || !isPostContentValid} className="flex-1 py-4 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-2xl font-bold shadow-lg shadow-blue-500/20 active:scale-95 transition-all">
                     {isEditing ? t('FORUM.BUTTONS.UPDATE') || 'Actualizar' : t('FORUM.BUTTONS.PUBLISH') || 'Publicar'}
                   </button>
                   <button type="button" onClick={() => setShowPostModal(false)} className="px-8 py-4 bg-slate-100 dark:bg-white/5 text-slate-600 dark:text-white rounded-2xl font-bold hover:bg-slate-200 transition-all">

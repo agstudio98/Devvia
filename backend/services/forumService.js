@@ -19,6 +19,15 @@ const inferTags = ({ title = '', content = '' }) => {
   return tags.length ? tags : ['Flujo de usuarios'];
 };
 
+const validatePostContent = (content) => {
+  const length = typeof content === 'string' ? content.trim().length : 0;
+  if (length < 50 || length > 150) {
+    const error = new Error('El contenido debe tener entre 50 y 150 caracteres');
+    error.statusCode = 400;
+    throw error;
+  }
+};
+
 /**
  * SERVICIO DE FORO (REFINADO)
  * 
@@ -47,6 +56,7 @@ const getPostDetails = async (postId, userId) => {
 };
 
 const createPost = async (userId, postData) => {
+  validatePostContent(postData.content);
   const post = await Post.create({
     title: postData.title,
     content: postData.content,
@@ -58,6 +68,7 @@ const createPost = async (userId, postData) => {
 };
 
 const updatePost = async (userId, postId, postData) => {
+  validatePostContent(postData.content);
   const post = await Post.findById(postId);
   if (!post) {
     throw new Error('Post not found');
