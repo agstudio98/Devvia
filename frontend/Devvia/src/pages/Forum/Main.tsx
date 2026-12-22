@@ -436,7 +436,9 @@ export const ForumMain: React.FC<ForumMainProps> = ({ searchQuery }) => {
                       <div className="flex-1 bg-slate-50 dark:bg-white/[0.03] p-5 rounded-[1.5rem] border border-slate-100 dark:border-white/5 relative">
                         <div className="flex justify-between items-center mb-2">
                           <span className="font-bold text-slate-900 dark:text-white text-sm">{comment.authorName}</span>
-                          <span className="text-[10px] text-slate-400 font-medium">{new Date(comment.createdAt).toLocaleDateString()}</span>
+                          <span className={`text-[10px] text-slate-400 font-medium ${isLoggedIn && currentUserId && String(currentUserId) === String(comment.user?._id ?? comment.user) ? 'mr-14' : ''}`}>
+                            {new Date(comment.createdAt).toLocaleDateString()}
+                          </span>
                         </div>
                         
                         {editingComment === comment._id ? (
