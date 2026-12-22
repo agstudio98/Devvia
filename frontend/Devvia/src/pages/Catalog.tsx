@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router-dom';
 import { 
@@ -9,6 +9,7 @@ import {
 import { projectService } from '../services/appServices';
 import { useAuth } from '../context/AuthContext';
 import { useDialog } from '../context/DialogContext';
+import type { PyodideAPI } from 'pyodide';
 
 /**
  * EXTENSIONES PERMITIDAS
@@ -168,6 +169,9 @@ export const Catalog: React.FC = () => {
   const [activeManualIndex, setActiveManualIndex] = useState<number | null>(null);
   const [editorView, setEditorView] = useState<'code' | 'preview' | 'console'>('code');
   const [consoleOutput, setConsoleOutput] = useState<string[]>([]);
+  const [runtimePreviewHtml, setRuntimePreviewHtml] = useState('');
+  const [executionNonce, setExecutionNonce] = useState(0);
+  const pyodideRef = useRef<Promise<PyodideAPI> | null>(null);
   const editorLineCount = currentManualFile.contenido.split(/\r\n|\r|\n/).length;
   
   const [isSaving, setIsSaving] = useState(false);
@@ -187,18 +191,84 @@ export const Catalog: React.FC = () => {
     }
     const get = (extension: string) => files.find(file => file.nombre.toLowerCase().endsWith(extension))?.contenido || '';
     const html = get('.html') || '<main><h1>Vista previa Devvia</h1><p>Crea un archivo HTML para comenzar.</p></main>';
-    return html.replace(/<\/head>/i, `<style>${get('.css')}</style></head>`).replace(/<\/body>/i, `<script>${get('.js')}</script></body>`);
+    const css = get('.css');
+    const javascript = get('.js');
+    let documentHtml = css ? (/<\/head>/i.test(html) ? html.replace(/<\/head>/i, `<style>${css}</style></head>`) : `<style>${css}</style>${html}`) : html;
+    documentHtml = javascript ? (/<\/body>/i.test(documentHtml) ? documentHtml.replace(/<\/body>/i, `<script>${javascript}</script></body>`) : `${documentHtml}<script>${javascript}</script>`) : documentHtml;
+    return documentHtml;
   })();
-  const runCode = () => {
-    if (editorExtension === 'py') { setConsoleOutput(['Python requiere un entorno de ejecución.']); return; }
-    if (editorExtension === 'ts' || editorExtension === 'tsx') { setConsoleOutput(['La ejecución de TypeScript/TSX requiere compilador.']); return; }
-    if (editorExtension !== 'js') { setConsoleOutput(['Selecciona un archivo .js para ejecutarlo.']); return; }
-    const lines: string[] = [];
-    try {
-      new Function('console', currentManualFile.contenido)({ log: (...values: unknown[]) => lines.push(values.map(value => typeof value === 'string' ? value : JSON.stringify(value)).join(' ')), error: (...values: unknown[]) => lines.push(`Error: ${values.join(' ')}`), warn: (...values: unknown[]) => lines.push(`Aviso: ${values.join(' ')}`) });
-      setConsoleOutput(lines.length ? lines : ['Ejecución finalizada sin salida.']);
-    } catch (error) { setConsoleOutput([error instanceof Error ? `${error.name}: ${error.message}` : String(error)]); }
-  };
+  const runCode = useCallback(async () => {
+    if (editorExtension === 'py') {
+      setConsoleOutput(['Iniciando Python en WebAssembly…']);
+      const output: string[] = [];
+      try {
+        pyodideRef.current ??= import('pyodide').then(({ loadPyodide }) => loadPyodide({ indexURL: 'https://cdn.jsdelivr.net/pyodide/v314.0.8/full/' }));
+        const pyodide = await pyodideRef.current;
+        pyodide.setStdout({ batched: text => output.push(text) });
+        pyodide.setStderr({ batched: text => output.push(`Error: ${text}`) });
+        await pyodide.runPythonAsync(currentManualFile.contenido);
+        setConsoleOutput(output.length ? output : ['Ejecución finalizada sin salida.']);
+      } catch (error) { setConsoleOutput([...output, error instanceof Error ? `${error.name}: ${error.message}` : String(error)]); }
+      return;
+    }
+    if (!['js', 'ts', 'tsx'].includes(editorExtension)) { setConsoleOutput(['Selecciona un archivo .js, .ts, .tsx o .py para ejecutarlo.']); return; }
+    setConsoleOutput([]);
+    setExecutionNonce(value => value + 1);
+  }, [currentManualFile.contenido, editorExtension]);
+
+  useEffect(() => {
+    const onRuntimeMessage = (event: MessageEvent) => {
+      if (event.data?.channel !== 'devvia-runtime') return;
+      setConsoleOutput(previous => [...previous, String(event.data.text)].slice(-150));
+    };
+    window.addEventListener('message', onRuntimeMessage);
+    return () => window.removeEventListener('message', onRuntimeMessage);
+  }, []);
+
+  useEffect(() => {
+    if (!['js', 'ts', 'tsx'].includes(editorExtension) || !currentManualFile.nombre.trim()) { setRuntimePreviewHtml(''); return; }
+    let active = true;
+    const timer = window.setTimeout(() => { void (async () => {
+      const ts = await import('typescript');
+      const result = ts.transpileModule(currentManualFile.contenido, {
+        fileName: currentManualFile.nombre,
+        reportDiagnostics: true,
+        compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.ReactJSX, sourceMap: false }
+      });
+      if (!active) return;
+      if (editorView === 'console') setConsoleOutput([]);
+      const errors = result.diagnostics?.filter(diagnostic => diagnostic.category === ts.DiagnosticCategory.Error) || [];
+      if (errors.length) {
+        setConsoleOutput(errors.map(diagnostic => {
+          const line = diagnostic.file?.getLineAndCharacterOfPosition(diagnostic.start || 0).line;
+          return `Compilación · línea ${line === undefined ? '?' : line + 1}: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n')}`;
+        }));
+        setRuntimePreviewHtml('');
+        return;
+      }
+      const files = [...manualFiles];
+      const currentName = currentManualFile.nombre.replace(/\\/g, '/');
+      const currentIndex = files.findIndex(file => [file.ruta, file.nombre].filter(Boolean).join('/') === currentName);
+      if (currentIndex >= 0) files[currentIndex] = currentManualFile; else files.push(currentManualFile);
+      const find = (extension: string) => files.find(file => file.nombre.toLowerCase().endsWith(extension))?.contenido || '';
+      let html = find('.html') || '<main id="root"><h1>Devvia</h1><p>Escribe código para ver el resultado.</p></main>';
+      const css = find('.css');
+      const otherJs = editorExtension === 'js' ? '' : find('.js');
+      const runtime = `${otherJs}\n${result.outputText}`;
+      const runtimePayload = JSON.stringify(runtime).replace(/</g, '\\u003c');
+      const moduleRunner = `<script type="importmap">{"imports":{"react":"https://esm.sh/react@19","react/jsx-runtime":"https://esm.sh/react@19/jsx-runtime","react-dom/client":"https://esm.sh/react-dom@19/client"}}</script><script type="module">/* run ${executionNonce} */const emit=(kind,args)=>parent.postMessage({channel:'devvia-runtime',text:kind+': '+args.map(v=>{try{return typeof v==='string'?v:JSON.stringify(v)}catch{return String(v)}}).join(' ')},'*');for(const kind of ['log','info','warn','error']){const original=console[kind];console[kind]=(...args)=>{emit(kind,args);original.apply(console,args)}};addEventListener('error',e=>emit('error',[e.message+' (línea '+e.lineno+')']));addEventListener('unhandledrejection',e=>emit('error',[e.reason]));try{const blob=new Blob([${runtimePayload}],{type:'text/javascript'});const mod=await import(URL.createObjectURL(blob));const App=mod.default||mod.App||mod.app;if(${editorExtension === 'tsx' ? 'true' : 'false'}&&typeof App==='function'){const React=await import('react');const ReactDOM=await import('react-dom/client');let root=document.querySelector('#root');if(!root){root=document.createElement('main');root.id='root';document.body.append(root)}ReactDOM.createRoot(root).render(React.createElement(App))}}catch(e){emit('error',[e.stack||e.message||e])}</script>`;
+      html = css ? (/<[/]head>/i.test(html) ? html.replace(/<[/]head>/i, `<style>${css}</style></head>`) : `<style>${css}</style>${html}`) : html;
+      html = /<[/]body>/i.test(html) ? html.replace(/<[/]body>/i, `${moduleRunner}</body>`) : `${html}${moduleRunner}`;
+      setRuntimePreviewHtml(html);
+    })(); }, 350);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [currentManualFile, editorExtension, editorView, executionNonce, manualFiles]);
+
+  useEffect(() => {
+    if (editorExtension !== 'py' || editorView !== 'console') return;
+    const timer = window.setTimeout(() => { void runCode(); }, 700);
+    return () => window.clearTimeout(timer);
+  }, [currentManualFile, editorExtension, editorView, runCode]);
   const workspaceFiles: WorkspaceFile[] = [
     ...manualFiles.map((file, index) => ({ name: [file.ruta, file.nombre].filter(Boolean).join('/'), source: 'manual' as const, index })),
     ...uploadedFiles.map((file, index) => ({ name: file.webkitRelativePath || file.name, source: 'upload' as const, index }))
@@ -726,7 +796,7 @@ export const Catalog: React.FC = () => {
                         onDragOver={handleDrag}
                         onDrop={handleDrop}
                         className={`m-3 rounded-xl border border-dashed px-3 py-4 text-center text-[11px] text-slate-500 transition ${dragActive ? 'border-blue-500 bg-blue-500/10 text-blue-400' : 'border-slate-300 dark:border-white/10'}`}
-                      >Suelta aquí archivos .tsx, .ts, .js, .html o .css</div>
+                      >Suelta aquí archivos .tsx, .ts, .js, .py, .html o .css</div>
                     </aside>
 
                     <section className="flex min-h-[520px] min-w-0 flex-col overflow-hidden rounded-2xl border border-slate-700 bg-[#0b1120] shadow-xl lg:min-h-0">
@@ -738,7 +808,7 @@ export const Catalog: React.FC = () => {
                         <span className="rounded-lg bg-white/5 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">{editorExtension}</span>
                       </div>
                       <div className="flex items-center gap-2 border-b border-white/5 px-4 py-2">
-                        {(['code', ...(manualFiles.some(file => file.nombre.endsWith('.html')) || currentManualFile.nombre.endsWith('.html') || currentManualFile.nombre.endsWith('.css') || currentManualFile.nombre.endsWith('.js') ? ['preview'] : []), ...(editorExtension === 'js' || editorExtension === 'ts' || editorExtension === 'tsx' || editorExtension === 'py' ? ['console'] : [])] as Array<'code' | 'preview' | 'console'>).map(view => <button key={view} type="button" onClick={() => setEditorView(view)} className={`rounded-lg px-3 py-2 text-xs font-bold ${editorView === view ? 'bg-blue-600 text-white' : 'text-slate-400 hover:bg-white/5'}`}>{view === 'code' ? 'Código' : view === 'preview' ? 'Vista real' : 'Consola'}</button>)}
+                        {(['code', ...(manualFiles.some(file => /\.(html|css|js|ts|tsx)$/i.test(file.nombre)) || /\.(html|css|js|ts|tsx)$/i.test(currentManualFile.nombre) ? ['preview'] : []), ...(editorExtension === 'js' || editorExtension === 'ts' || editorExtension === 'tsx' || editorExtension === 'py' ? ['console'] : [])] as Array<'code' | 'preview' | 'console'>).map(view => <button key={view} type="button" onClick={() => setEditorView(view)} className={`rounded-lg px-3 py-2 text-xs font-bold ${editorView === view ? 'bg-blue-600 text-white' : 'text-slate-400 hover:bg-white/5'}`}>{view === 'code' ? 'Código' : view === 'preview' ? 'Vista real' : 'Consola'}</button>)}
                         {editorView === 'console' && <button type="button" onClick={runCode} className="ml-auto inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white"><Terminal size={14} /> Ejecutar</button>}
                       </div>
                       {editorView === 'code' && <div className="flex items-center gap-3 border-b border-white/5 px-4 py-3">
@@ -755,11 +825,12 @@ export const Catalog: React.FC = () => {
                           <textarea aria-label={`Contenido del archivo ${editorExtension.toUpperCase()}`} spellCheck={false} autoCapitalize="off" autoComplete="off" value={currentManualFile.contenido} onChange={e => setCurrentManualFile({ ...currentManualFile, contenido: e.target.value })} onKeyDown={handleEditorKeyDown} onScroll={e => { if (editorGutterRef.current) editorGutterRef.current.scrollTop = e.currentTarget.scrollTop; if (editorHighlightRef.current) { editorHighlightRef.current.scrollTop = e.currentTarget.scrollTop; editorHighlightRef.current.scrollLeft = e.currentTarget.scrollLeft; } }} placeholder={editorExtension === 'html' ? '<main></main>' : editorExtension === 'css' ? '.container {\n  display: flex;\n}' : '// Escribe tu código aquí'} className="absolute inset-0 h-full w-full resize-none overflow-auto whitespace-pre bg-transparent px-4 py-4 font-mono text-[13px] leading-6 text-transparent caret-slate-100 outline-none selection:bg-blue-500/30 placeholder:text-slate-700 sm:px-5" />
                         </div>
                       </div>}
-                      {editorView === 'preview' && <iframe title="Vista real del proyecto" sandbox="allow-scripts" srcDoc={previewHtml} className="min-h-[420px] flex-1 bg-white" />}
+                      {editorView === 'preview' && <iframe title="Vista real del proyecto" sandbox="allow-scripts" srcDoc={runtimePreviewHtml || previewHtml} className="min-h-[420px] flex-1 bg-white" />}
+                      {editorView === 'console' && ['js', 'ts', 'tsx'].includes(editorExtension) && <iframe title="Ejecución aislada" sandbox="allow-scripts" srcDoc={runtimePreviewHtml} className="fixed bottom-0 left-0 h-px w-px overflow-hidden opacity-0" aria-hidden="true" />}
                       {editorView === 'console' && <div className="min-h-[420px] flex-1 overflow-auto bg-[#080d17] p-4 font-mono text-xs text-slate-200"><div className="mb-3 flex items-center justify-between text-slate-500"><span>Salida de ejecución · {editorExtension.toUpperCase()}</span><button type="button" onClick={() => setConsoleOutput([])} className="hover:text-white">Limpiar</button></div>{consoleOutput.length ? consoleOutput.map((line, index) => <div key={index} className="border-t border-white/5 py-2">{line}</div>) : <p className="text-slate-600">Pulsa Ejecutar para iniciar el código.</p>}</div>}
                       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 bg-[#111827] px-4 py-3 text-[11px] font-medium text-slate-500">
                         <span>{editorLineCount} {editorLineCount === 1 ? 'línea' : 'líneas'} · {currentManualFile.contenido.length} caracteres</span>
-                        <span>Lenguajes admitidos: TSX · TS · JS · HTML · CSS</span>
+                        <span>Lenguajes admitidos: TSX · TS · JS · Python · HTML · CSS</span>
                       </div>
                     </section>
                   </div>
