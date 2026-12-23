@@ -14,11 +14,6 @@ const registerUser = catchAsync(async (req, res) => {
   responseHandler.success(res, result, 'Usuario registrado con éxito', 201);
 });
 
-const verifyEmail = catchAsync(async (req, res) => {
-  const result = await userService.verifyEmail(req.body.email, req.body.code);
-  responseHandler.success(res, result, 'Correo confirmado');
-});
-
 const loginUser = catchAsync(async (req, res) => {
   const { email, password } = req.body;
   const result = await userService.loginUser(email, password);
@@ -56,7 +51,6 @@ const ping = (req, res) => responseHandler.success(res, { status: 'ok', port: 30
 
 module.exports = { 
   registerUser, 
-  verifyEmail,
   loginUser, 
   ping, 
   updateUserProfile, 
